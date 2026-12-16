@@ -1,0 +1,6 @@
+[server]
+# WSL has no browser launcher; without this Streamlit prints "gio: ... Operation not supported".
+headless = true
+
+[browser]
+gatherUsageStats = false
