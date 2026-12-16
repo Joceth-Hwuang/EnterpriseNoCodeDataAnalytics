@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1920" height="1080" viewBox="0 0 1920 1080" font-family="Segoe UI, Helvetica Neue, Arial, DejaVu Sans, sans-serif" role="img" aria-labelledby="t d">
 <title id="t">From Business Question to Approved Report</title>
-<desc id="d">NoCodeAnalytics workflow over the Olist seller-funnel data: set up once (CSVs, SQLite reporting layer, definitions, agent roles); per request (plain-English request, clarification, plan, approval gate, SQL agent, FastMCP, read-only SQLite, result inspection with at most one follow-up, report agent, Python rendering); outputs (dashboard, PDF and data downloads from the same saved results, numbers checked against reference queries).</desc>
+<desc id="d">NoCodeAnalytics workflow over the Olist seller-funnel data: set up once (CSVs, SQLite reporting layer, definitions, agent roles); per request (plain-English request, clarification, plan, approval gate, SQL agent, FastMCP, read-only SQLite, result inspection with at most one follow-up, report agent, Python rendering); outputs (dashboard, PDF and data downloads from the same saved results, numbers checked against reference queries; optional metadata-only LangSmith trace that links every step under one request ID and shows the first data query follows approval).</desc>
 <defs>
 <marker id="ah_15803d" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#15803d"/></marker>
 <marker id="ah_334155" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#334155"/></marker>
@@ -179,9 +179,13 @@
 <circle cx="1500" cy="836" r="15" fill="#15803d"/>
 <path d="M1492,836 L1498,843 L1509,829" fill="none" stroke="#ffffff" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
 <text x="1526" y="843" font-size="21" font-weight="bold" text-anchor="start" fill="#0f172a">Numbers checked</text>
-<text x="1490" y="880" font-size="18" font-weight="normal" text-anchor="start" fill="#0f172a">Every agent query is checked against</text>
-<text x="1490" y="910" font-size="18" font-weight="normal" text-anchor="start" fill="#0f172a">a trusted reference query</text>
-<text x="1490" y="940" font-size="18" font-weight="normal" text-anchor="start" fill="#0f172a">Q1 2018 baseline: 3,343 leads,</text>
-<text x="1490" y="970" font-size="18" font-weight="normal" text-anchor="start" fill="#0f172a">373 signups, 60 of 373 activated</text>
-<text x="1490" y="1000" font-size="18" font-weight="600" text-anchor="start" fill="#14532d">Demo rehearsal: 28/28 checks pass</text>
+<text x="1490" y="874" font-size="17" font-weight="normal" text-anchor="start" fill="#0f172a">Every agent query is checked against a</text>
+<text x="1490" y="897" font-size="17" font-weight="normal" text-anchor="start" fill="#0f172a">trusted reference query · Q1 2018: 3,343</text>
+<text x="1490" y="920" font-size="17" font-weight="normal" text-anchor="start" fill="#0f172a">leads, 373 signups, 60 of 373 activated</text>
+<text x="1490" y="944" font-size="17" font-weight="600" text-anchor="start" fill="#14532d">Demo rehearsal: 28/28 checks pass</text>
+<path d="M1486,958 L1844,958" stroke="#cbd5e1" stroke-width="1.5"/>
+<rect x="1490" y="970" width="88" height="24" rx="12" fill="#ede9fe" stroke="#6b46c1" stroke-width="1.5"/>
+<text x="1534" y="987" font-size="13" font-weight="bold" text-anchor="middle" fill="#4c1d95" letter-spacing="1">OPTIONAL</text>
+<text x="1588" y="988" font-size="18" font-weight="bold" text-anchor="start" fill="#4c1d95">LangSmith trace</text>
+<text x="1490" y="1016" font-size="16" font-weight="normal" text-anchor="start" fill="#0f172a">one request ID · approval before 1st query</text>
 </svg>

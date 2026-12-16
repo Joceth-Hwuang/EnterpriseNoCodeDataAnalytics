@@ -32,9 +32,12 @@ How it behaves:
 4. **Reports from one saved result.** An AI report writer picks charts and writes findings; Python computes
    every number and renders everything. The browser report, the PDF and the CSV/ZIP download all come from
    the same saved run, so clicking a download starts no new query or model call.
+5. **Can show its work (optional).** With LangSmith tracing switched on, every step of a request, from the
+   first clarifying question to the downloads, is traced under one request ID. That includes evidence that
+   the first data query ran only after approval. Traces hold metadata only, not prompts, SQL or data.
 
 Everything runs on your machine: Streamlit, LangGraph, Ollama (local models), FastMCP and SQLite. No cloud
-services or API keys.
+services or API keys are needed. LangSmith tracing is the only optional cloud piece, and it is off by default.
 
 ![Workflow: from business question to approved report](docs/nocodeanalytics-workflow.svg)
 
@@ -118,6 +121,10 @@ flowchart LR
     B --> D1["Download PDF"]
     B --> D2["Download data<br/>CSV or ZIP"]
     R -.->|FastMCP stdio| DB[("SQLite<br/>read-only")]
+    I -.-> T[("LangSmith, optional<br/>metadata only, one request ID")]
+    R -.-> T
+    D1 -.-> T
+    D2 -.-> T
 ```
 
 - **Trusted query layer** (`nocodeanalytics/reporting.py`). For each query the tool builds a TEMP relation `funnel`
@@ -137,6 +144,11 @@ flowchart LR
 - **Approval gate**. Any change to the brief produces a new fingerprint, which clears the previous approval
   and shows a revised plan. The plan and the result bundle are kept in `st.session_state`, so reruns and
   download clicks never query again. The diagnostics panel lists every MCP call with its phase.
+- **Request ID and tracing** (`nocodeanalytics/tracing.py`). Each investigation gets a request ID. It changes
+  only when the coordinator decides a message starts a different investigation. When LangSmith tracing is
+  on, chat turns, the approval, every agent and MCP call, the follow-up decision, report writing and
+  downloads are traced under that ID. With tracing off, every span is a no-op. See
+  [LangSmith tracing](#langsmith-tracing-optional).
 
 ### Project layout
 
@@ -158,7 +170,7 @@ flowchart LR
 | `.env.example` | Template for the local, git-ignored `.env` (LangSmith settings) |
 | `tests/test_reporting.py` | Fast unit tests: reference numbers, boundary cases, guardrails |
 | `tests/rehearse_demo.py` | End-to-end demo rehearsal through the real app (live models) |
-| `docs/flowchart.md` | End-to-end flowchart (Mermaid) |
+| `docs/flowchart.md` | End-to-end flowchart, guarded query and trace layout (Mermaid) |
 | `docs/nocodeanalytics-workflow.svg` | Presentation workflow diagram |
 
 ### Metric definitions
@@ -284,6 +296,9 @@ Q1 2018 (first contact 2018-01-01 to 2018-03-31), by lead source:
    `run_readonly_query` only in the `run (approved)` phase. The report's diagnostics expander shows the
    agent's SQL, the reference SQL and run stats. Every run appends elapsed time and model/tool call counts to
    `build/run_log.jsonl`.
+5. **Trace (optional):** with LangSmith tracing on, copy the request ID from the report caption and filter the
+   **NoCodeAnalytics** project by it. `plan_approval` comes before the first `mcp.run_readonly_query`, and the
+   run's output records `data_queries_before_first_approval: 0`.
 
 ## Testing
 
@@ -299,7 +314,8 @@ search) and 117 s (direct leads CSV), with 11 model calls and 11 MCP calls in to
 
 The terminal running `streamlit run app.py` logs each step: the graph steps, every model call with its role
 and duration, and every MCP tool call with its phase and row count. Set `NOCODEANALYTICS_LOG_LEVEL=DEBUG` to also print
-raw model output. In a second terminal, `ollama ps` shows the loaded model and whether it runs on CPU or GPU,
+raw model output. Each chat message and approved run is logged with its request ID, the same ID used in
+LangSmith when tracing is on. In a second terminal, `ollama ps` shows the loaded model and whether it runs on CPU or GPU,
 and `journalctl -u ollama -f` follows the Ollama server log.
 
 ## LangSmith tracing (optional)

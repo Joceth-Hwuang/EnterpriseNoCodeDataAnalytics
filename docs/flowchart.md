@@ -19,7 +19,9 @@ flowchart TD
     subgraph INTAKE["LangGraph intake graph: no data queries"]
         CAT["catalog step<br/>MCP get_reporting_catalog<br/>metadata only: fields, metrics, sources, coverage"]
         CAT --> COORD["coordinator step: qwen3:8b<br/>classifies intent: new request, revision, answer, out of scope<br/>+ deterministic parsing of dates and source names"]
-        COORD --> BRIEF["Update typed ReportBrief<br/>cohort, sources, metrics, detail extract, follow-up request"]
+        COORD --> NEWQ{"Different investigation?"}
+        NEWQ -- yes --> RID["New request ID<br/>fresh brief, no carried approval"] --> BRIEF
+        NEWQ -- no --> BRIEF["Update typed ReportBrief<br/>cohort, sources, metrics, detail extract, follow-up request"]
         BRIEF --> CHG{"Brief changed?"}
         CHG -- yes --> CLR["Clear any previous approval"]
         CHG -- no --> DEC
@@ -35,7 +37,7 @@ flowchart TD
     GATE -- "types a change" --> U
     GATE -- "clicks Run report" --> FP{"Plan fingerprint =<br/>current brief?"}
     FP -- no --> STALE["Warn: request changed,<br/>review the revised plan"] --> U
-    FP -- yes --> RUN
+    FP -- yes --> APPR["plan_approval<br/>approval time recorded<br/>against the request ID"] --> RUN
 
     %% ---------- approved run ----------
     subgraph RUN["LangGraph run graph: only after explicit approval"]
@@ -69,15 +71,23 @@ flowchart TD
     DQ -.->|MCP over stdio| DB
     CAT -.->|metadata| DB
 
+    INTAKE -.->|chat_turn trace| LS[("LangSmith, optional<br/>project NoCodeAnalytics<br/>metadata only")]
+    RUN -.->|approved_report_run trace| LS
+    PDF -.->|export_pdf| LS
+    DATA -.->|export_data| LS
+
     classDef model fill:#e8f0fb,stroke:#3266ad;
     classDef gate fill:#fff4e5,stroke:#c05621;
     classDef out fill:#e9f6ee,stroke:#2f855a;
     class COORD,WR model;
-    class GATE,FP,RULE gate;
+    class GATE,FP,RULE,APPR gate;
+    classDef trace fill:#f3f0ff,stroke:#6b46c1,stroke-dasharray: 5 4;
+    class LS trace;
     class VIEW,PDF,DATA out;
 ```
 
 Downloads and Streamlit reruns read only the saved bundle. They never call a model or the database.
+The dashed LangSmith links exist only when tracing is switched on; see diagram 3.
 
 ## 2. Inside one guarded query
 
@@ -103,3 +113,48 @@ flowchart TD
     CMP -- "no, first attempt" --> D2["Send the reason back:<br/>one corrective retry"] --> TOOL
     CMP -- "no, after retry" --> USE_REF(["Use reference result<br/>and say so in the activity log"])
 ```
+
+## 3. What LangSmith records for one request (optional)
+
+Only when `LANGSMITH_TRACING=true` and `LANGSMITH_API_KEY` are set in `.env`. All traces carry the same
+`request_id` (also set as `thread_id`), so one filter or one Threads entry shows the whole request. Spans
+record sizes, counts, timings, statuses and the report scope. They never record prompts, SQL, result rows or
+file contents, unless `NOCODEANALYTICS_TRACE_CONTENT=true`.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor U as Business user
+    participant App as Streamlit + LangGraph
+    participant M as Models (Ollama)
+    participant MCP as FastMCP / SQLite
+    participant LS as LangSmith (NoCodeAnalytics)
+
+    Note over App,LS: request_id = 0acb07b3cd62 (example)
+    U->>App: messy request
+    App->>MCP: get_reporting_catalog (metadata only)
+    App->>M: coordinator
+    App-->>LS: chat_turn, turn 1: catalog, coordinator, decide → clarify
+    U->>App: answers
+    App->>M: coordinator
+    App-->>LS: chat_turn, turn 2: plan shown
+    U->>App: clicks Run report
+    App-->>LS: approved_report_run starts<br/>first child plan_approval (approved_at)
+    App->>MCP: run_readonly_query: trusted reference
+    App->>M: SQL agent draft
+    App->>MCP: run_readonly_query: agent draft (after_approval = true)
+    App->>App: decide_followup: pre-approved rule
+    opt rule triggers
+        App->>MCP: run_readonly_query: one drill-down
+    end
+    opt detail extract requested
+        App->>MCP: run_readonly_query: vetted detail extract
+    end
+    App->>M: report writer
+    App-->>LS: run output: first_query_seconds_after_approval,<br/>data_queries_before_first_approval = 0
+    U->>App: Download PDF / Download data
+    App-->>LS: export_pdf / export_data: file name, size, CSV row counts
+    Note over U,LS: A message about a different investigation gets a new request_id
+```
+
+With tracing off, or with no key, every span is a no-op and the app behaves the same.
