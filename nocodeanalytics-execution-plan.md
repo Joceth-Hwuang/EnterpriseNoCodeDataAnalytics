@@ -1,4 +1,4 @@
-# Olist capstone execution plan
+# NoCodeAnalytics execution plan
 
 Give this file to Claude in the VS Code workspace and ask it to implement the plan in order. The target is one working local workshop demo on 16 December 2026, with roughly two hours available for the build. Start with one complete run through the app. Use the acceptance checks below to rehearse it.
 

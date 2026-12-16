@@ -16,7 +16,7 @@ from streamlit.testing.v1 import AppTest
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-from olist_demo import exports, llm, mcp_client, reporting  # noqa: E402
+from nocodeanalytics import exports, llm, mcp_client, reporting  # noqa: E402
 
 OUT = Path(sys.argv[1] if len(sys.argv) > 1 else ROOT / "build" / "rehearsal")
 OUT.mkdir(parents=True, exist_ok=True)

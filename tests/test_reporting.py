@@ -8,7 +8,7 @@ from __future__ import annotations
 import pandas as pd
 import pytest
 
-from olist_demo import config, ingest, reporting
+from nocodeanalytics import config, ingest, reporting
 
 
 def rows(res):

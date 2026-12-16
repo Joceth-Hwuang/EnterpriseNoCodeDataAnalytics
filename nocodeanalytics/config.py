@@ -6,6 +6,24 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 
+# Local secrets/settings: values in a project .env fill in anything not already set in the environment.
+try:
+    from dotenv import load_dotenv
+    load_dotenv(ROOT / ".env", override=False)
+except ImportError:  # python-dotenv missing: environment variables still work
+    pass
+
+# Optional LangSmith tracing (see nocodeanalytics/tracing.py and .env.example)
+LANGSMITH_TRACING_REQUESTED = os.getenv("LANGSMITH_TRACING", "false").strip().lower() == "true"
+LANGSMITH_API_KEY = os.getenv("LANGSMITH_API_KEY", "").strip()
+LANGSMITH_PROJECT = os.getenv("LANGSMITH_PROJECT", "").strip() or "NoCodeAnalytics"
+LANGSMITH_ENDPOINT = os.getenv("LANGSMITH_ENDPOINT", "").strip()
+TRACE_CONTENT = os.getenv("NOCODEANALYTICS_TRACE_CONTENT", "false").strip().lower() == "true"
+# The app sends its own metadata-only spans. Library auto-tracing would upload full LangGraph state
+# (including result rows), so it is switched off here regardless of the flag above.
+for _var in ("LANGSMITH_TRACING", "LANGSMITH_TRACING_V2", "LANGCHAIN_TRACING_V2", "LANGCHAIN_TRACING"):
+    os.environ[_var] = "false"
+
 # Input CSVs (Kaggle: olistbr/marketing-funnel-olist and olistbr/brazilian-ecommerce)
 DATA_DIR = Path(os.getenv("OLIST_DATA_DIR", ROOT / "data"))
 CSV_FILES = {
@@ -15,7 +33,7 @@ CSV_FILES = {
     "orders": os.getenv("OLIST_ORDERS_CSV", "olist_orders_dataset.csv"),
 }
 
-# Built reporting database (rebuilt by `python -m olist_demo.ingest`)
+# Built reporting database (rebuilt by `python -m nocodeanalytics.ingest`)
 DB_PATH = Path(os.getenv("OLIST_DB_PATH", ROOT / "build" / "olist_reporting.db"))
 RUN_LOG = Path(os.getenv("OLIST_RUN_LOG", ROOT / "build" / "run_log.jsonl"))
 

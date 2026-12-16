@@ -8,7 +8,7 @@ These diagrams render on GitHub. To see them in VS Code's Markdown preview, inst
 ```mermaid
 flowchart TD
     %% ---------- one-time setup ----------
-    subgraph SETUP["One-time setup: python -m olist_demo.ingest"]
+    subgraph SETUP["One-time setup: python -m nocodeanalytics.ingest"]
         CSV[("4 Olist CSVs in data/")] --> ING["ingest.py<br/>load raw tables, collapse duplicate order items,<br/>build lead_base + seller_orders, profile coverage"]
         ING --> DB[("build/olist_reporting.db<br/>SQLite")]
     end

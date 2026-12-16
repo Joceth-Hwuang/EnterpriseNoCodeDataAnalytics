@@ -1,4 +1,4 @@
-"""Olist seller-funnel reporting assistant (local Streamlit demo).
+"""NoCodeAnalytics: governed, no-code reporting over the Olist seller funnel (local Streamlit demo).
 
 Run:  streamlit run app.py
 """
@@ -8,11 +8,11 @@ import matplotlib.pyplot as plt
 import pandas as pd
 import streamlit as st
 
-from olist_demo import charts, config, exports, graph, ingest, llm, mcp_client, reporting
-from olist_demo.brief import ReportBrief
-from olist_demo.metrics import fmt_rate
+from nocodeanalytics import charts, config, exports, graph, ingest, llm, mcp_client, reporting, tracing
+from nocodeanalytics.brief import ReportBrief
+from nocodeanalytics.metrics import fmt_rate
 
-st.set_page_config(page_title="Olist seller funnel reports", page_icon="📊", layout="wide")
+st.set_page_config(page_title="NoCodeAnalytics", page_icon="📊", layout="wide")
 
 S = st.session_state
 S.setdefault("messages", [])          # chat transcript: {"role", "content", "plan"?}
@@ -24,6 +24,9 @@ S.setdefault("approved_fp", None)     # fingerprint explicitly approved via "Run
 S.setdefault("bundle", None)          # saved report results (browser + PDF + data all use this)
 S.setdefault("view", "Chat")
 S.setdefault("last_error", None)
+S.setdefault("request_id", tracing.new_request_id())  # links chat turns, approval, run and exports in LangSmith
+S.setdefault("turn", 0)               # chat turns within the current request
+S.setdefault("approvals", 0)          # approvals within the current request
 
 
 # ---------------- startup checks ----------------
@@ -39,11 +42,13 @@ if not config.DB_PATH.exists():
 
 # ---------------- sidebar ----------------
 with st.sidebar:
-    st.title("📊 Seller funnel")
+    st.title("📊 NoCodeAnalytics")
+    st.caption("Olist seller-funnel reports")
     S.view = st.radio("View", ["Chat", "Report"], index=["Chat", "Report"].index(S.view), horizontal=True)
     if st.button("New conversation", width="stretch"):
         for k in ("messages", "brief", "pending", "plan_fp", "approved_fp", "bundle", "last_error"):
             S[k] = [] if k in ("messages", "pending") else ({} if k == "brief" else None)
+        S.request_id, S.turn, S.approvals = tracing.new_request_id(), 0, 0
         st.rerun()
     st.divider()
     show_diag = st.toggle("Developer diagnostics", value=False)
@@ -58,6 +63,8 @@ with st.sidebar:
         st.caption("MCP tool calls (phase shows nothing queried data before approval)")
         st.dataframe(pd.DataFrame(mcp_client.CALL_LOG[-30:]), hide_index=True, width="stretch")
         st.caption(f"Model calls this session: {llm.STATS['model_calls']} ({llm.STATS['model_seconds']:.0f}s)")
+        st.caption(f"LangSmith tracing: {tracing.status()}")
+        st.caption(f"Request ID: `{S.request_id}`")
 
 
 def current_brief() -> ReportBrief:
@@ -68,11 +75,14 @@ def handle_message(text: str):
     S.messages.append({"role": "user", "content": text})
     with st.spinner("Thinking…"):
         try:
-            out = graph.run_intake(text, S.brief, S.pending, S.catalog)
+            S.turn += 1
+            out = graph.run_intake(text, S.brief, S.pending, S.catalog, request_id=S.request_id, turn=S.turn)
         except Exception as e:  # noqa: BLE001
             S.messages.append({"role": "assistant", "content": f"Sorry, something went wrong: {e}"})
             return
     S.catalog = out["catalog"]
+    if out["request_id"] != S.request_id:  # coordinator saw a different investigation
+        S.request_id, S.turn, S.approvals = out["request_id"], 1, 0
     new_brief = out["brief"]
     if ReportBrief(**new_brief).fingerprint() != current_brief().fingerprint():
         S.approved_fp = None  # a changed brief invalidates any prior approval
@@ -93,9 +103,11 @@ def run_approved():
         st.warning("The request changed since this plan was shown. Please review the revised plan.")
         return
     S.approved_fp = b.fingerprint()
+    S.approvals += 1
     with st.status("Running the approved report…", expanded=True) as status:
         st.write("Querying the reporting data through MCP and drafting findings. This can take a few minutes on CPU.")
-        out = graph.run_report(S.brief, S.catalog)
+        out = graph.run_report(S.brief, S.catalog, request_id=S.request_id, approval_number=S.approvals,
+                               plan_fingerprint=S.plan_fp)
     if out["error"]:
         status.update(label="Report could not be completed", state="error")
         S.messages.append({"role": "assistant", "content": f"I couldn't complete the report: {out['error']}"})
@@ -151,16 +163,19 @@ def report_view(diag: bool):
     n, t, brief = b["narrative"], b["totals"], b["brief"]
     st.header(n["title"])
     st.caption(f"First contact {b['cohort_start']} to {b['cohort_end_incl']} ({b['period_label']}) · "
-               f"sources: {', '.join(brief['sources']) or 'all'} · generated {b['created_at']} · run {b['run_id']}")
+               f"sources: {', '.join(brief['sources']) or 'all'} · generated {b['created_at']} · run {b['run_id']}"
+               + (f" · LangSmith request ID `{b.get('request_id')}`" if tracing.enabled() else ""))
     if current_brief().fingerprint() != b["brief_fingerprint"]:
         st.warning("You've changed the request since this report was run. This report shows the last approved run.")
 
     # downloads: built from the saved bundle only — no model call, no query
     c1, c2, _ = st.columns([1, 1, 2])
-    c1.download_button("⬇ Download PDF", data=lambda: exports.build_pdf(b), file_name=f"olist_report_{b['run_id']}.pdf",
+    # Both files are generated on click (traced as export_pdf / export_data when tracing is on).
+    c1.download_button("⬇ Download PDF", data=lambda: exports.traced_pdf(b), file_name=exports.pdf_file(b),
                        mime="application/pdf", on_click="ignore", type="primary", key=f"pdf_{b['run_id']}")
-    data, fn, mime = exports.build_data(b)
-    c2.download_button("⬇ Download data", data=data, file_name=fn, mime=mime, on_click="ignore",
+    fn, mime = exports.data_file(b)
+    c2.download_button("⬇ Download data", data=lambda: exports.traced_data(b), file_name=fn, mime=mime,
+                       on_click="ignore",
                        key=f"data_{b['run_id']}", help="ZIP of the exact chart tables (and any detail extract)"
                        if fn.endswith(".zip") else "The exact result table used in the report")
 

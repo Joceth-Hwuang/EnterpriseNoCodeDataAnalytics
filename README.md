@@ -1,8 +1,10 @@
-# Olist seller-funnel reporting assistant (local demo)
+# NoCodeAnalytics
+
+Governed, no-code reporting over the Olist seller funnel (local demo).
 
 ## What this project is
 
-A capstone demo of **governed, no-code data analytics**. A business user who doesn't write SQL asks for a
+NoCodeAnalytics is a capstone demo of **governed, no-code data analytics**. A business user who doesn't write SQL asks for a
 report in plain English and gets back trustworthy numbers, charts and downloads. Throughout, the business
 rules stay fixed in code and a person stays in control of what runs.
 
@@ -34,7 +36,7 @@ How it behaves:
 Everything runs on your machine: Streamlit, LangGraph, Ollama (local models), FastMCP and SQLite. No cloud
 services or API keys.
 
-![Workflow: from business question to approved report](docs/olist-workflow.svg)
+![Workflow: from business question to approved report](docs/nocodeanalytics-workflow.svg)
 
 ## Quick start
 
@@ -44,13 +46,16 @@ python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 
 # 2. Data: put the four CSVs in data/ (see below), then build the reporting DB (~2 s)
-python -m olist_demo.ingest
+python -m nocodeanalytics.ingest
 
 # 3. Models: Ollama must be running locally with qwen3:8b
 ollama pull qwen3:8b
 ollama list            # check exact tags on the instance the app will use
 
-# 4. Run
+# 4. Optional local settings (LangSmith tracing etc.): see "LangSmith tracing" below
+cp .env.example .env
+
+# 5. Run
 streamlit run app.py   # then open http://localhost:8501 in your browser
 ```
 
@@ -91,13 +96,13 @@ COORDINATOR_MODEL=qwen3:8b SQL_MODEL=qwen3:8b REPORT_MODEL=qwen3:8b streamlit ru
 | Report writer | `qwen3:8b` | `qwen3:4b` is not installed here, so there is no smaller latency fallback. |
 
 Other settings: `OLLAMA_HOST`, `MODEL_TIMEOUT_S`, `QUERY_ROW_CAP` (5000), `QUERY_DEADLINE_S` (10), and the
-follow-up rule `DRILL_MIN_SIGNED_SELLERS` (20) and `DRILL_MIN_GAP_PTS` (5). All are in `olist_demo/config.py`.
+follow-up rule `DRILL_MIN_SIGNED_SELLERS` (20) and `DRILL_MIN_GAP_PTS` (5). All are in `nocodeanalytics/config.py`.
 
 ## How it works
 
 The full end-to-end flowchart, plus a zoomed-in view of one guarded query, is in
 [docs/flowchart.md](docs/flowchart.md). A slide-ready version (1920×1080) is
-[docs/olist-workflow.svg](docs/olist-workflow.svg). In summary:
+[docs/nocodeanalytics-workflow.svg](docs/nocodeanalytics-workflow.svg). In summary:
 
 ```mermaid
 flowchart LR
@@ -115,7 +120,7 @@ flowchart LR
     R -.->|FastMCP stdio| DB[("SQLite<br/>read-only")]
 ```
 
-- **Trusted query layer** (`olist_demo/reporting.py`). For each query the tool builds a TEMP relation `funnel`
+- **Trusted query layer** (`nocodeanalytics/reporting.py`). For each query the tool builds a TEMP relation `funnel`
   (one row per lead) from vetted SQL, with the approved dates and sources bound as parameters. Seller
   attribution happens across the whole date cohort *before* the source filter. Agent SQL runs under a SQLite
   authorizer that allows reads only from `funnel`'s listed columns and a whitelist of functions. Writes, raw
@@ -138,21 +143,23 @@ flowchart LR
 | Path | Purpose |
 | --- | --- |
 | `app.py` | Streamlit UI: the Chat and Report views, the approval gate, downloads and diagnostics |
-| `olist_demo/config.py` | Editable settings: paths, models, guardrails and the follow-up rule (env-overridable) |
-| `olist_demo/ingest.py` | Builds the SQLite reporting DB from the CSVs and profiles coverage |
-| `olist_demo/reporting.py` | Trusted layer: metric definitions, cohort and attribution SQL, guarded executor, reference queries |
-| `olist_demo/mcp_server.py`, `mcp_client.py` | FastMCP stdio server (two read-only tools) and a persistent sync client |
-| `olist_demo/brief.py` | Typed `ReportBrief`, date and source parsing, clarifying questions, plan text |
-| `olist_demo/coordinator.py` | Coordinator agent: turns each message into brief updates and picks the next step |
-| `olist_demo/sql_agent.py` | SQL specialist: query specs, drafting, and result checks against the reference |
-| `olist_demo/report_agent.py` | Report writer: findings, recommendation or evidence gap, grounding check, fallback |
-| `olist_demo/graph.py` | LangGraph intake and run graphs, run telemetry |
-| `olist_demo/metrics.py`, `charts.py`, `exports.py` | Rates and the follow-up rule, fixed chart renderers, PDF and CSV/ZIP export |
-| `olist_demo/llm.py`, `log.py` | Ollama wrapper with call counting; terminal progress logging |
+| `nocodeanalytics/config.py` | Editable settings: paths, models, guardrails and the follow-up rule (env-overridable) |
+| `nocodeanalytics/ingest.py` | Builds the SQLite reporting DB from the CSVs and profiles coverage |
+| `nocodeanalytics/reporting.py` | Trusted layer: metric definitions, cohort and attribution SQL, guarded executor, reference queries |
+| `nocodeanalytics/mcp_server.py`, `mcp_client.py` | FastMCP stdio server (two read-only tools) and a persistent sync client |
+| `nocodeanalytics/brief.py` | Typed `ReportBrief`, date and source parsing, clarifying questions, plan text |
+| `nocodeanalytics/coordinator.py` | Coordinator agent: turns each message into brief updates and picks the next step |
+| `nocodeanalytics/sql_agent.py` | SQL specialist: query specs, drafting, and result checks against the reference |
+| `nocodeanalytics/report_agent.py` | Report writer: findings, recommendation or evidence gap, grounding check, fallback |
+| `nocodeanalytics/graph.py` | LangGraph intake and run graphs, run telemetry |
+| `nocodeanalytics/metrics.py`, `charts.py`, `exports.py` | Rates and the follow-up rule, fixed chart renderers, PDF and CSV/ZIP export |
+| `nocodeanalytics/llm.py`, `log.py` | Ollama wrapper with call counting; terminal progress logging |
+| `nocodeanalytics/tracing.py` | Optional LangSmith tracing: metadata-only spans linked by a request ID |
+| `.env.example` | Template for the local, git-ignored `.env` (LangSmith settings) |
 | `tests/test_reporting.py` | Fast unit tests: reference numbers, boundary cases, guardrails |
 | `tests/rehearse_demo.py` | End-to-end demo rehearsal through the real app (live models) |
 | `docs/flowchart.md` | End-to-end flowchart (Mermaid) |
-| `docs/olist-workflow.svg` | Presentation workflow diagram |
+| `docs/nocodeanalytics-workflow.svg` | Presentation workflow diagram |
 
 ### Metric definitions
 
@@ -214,23 +221,23 @@ export OLIST_ITEMS_CSV=order_items.csv
 export OLIST_ORDERS_CSV=orders.csv
 export OLIST_DB_PATH=build/my_reporting.db      # separate DB for your data
 
-python -m olist_demo.ingest                     # builds the DB and prints a coverage profile
+python -m nocodeanalytics.ingest                     # builds the DB and prints a coverage profile
 streamlit run app.py                            # run with the same variables set
 ```
 
 The ingest step prints a profile: date ranges, deal-to-lead matching, sellers with orders, and missing
 channels. Check it before trusting a report. To switch back to Olist, unset the variables and restart the
-app. Re-run `python -m olist_demo.ingest` whenever the CSVs change; it rebuilds the database from scratch.
+app. Re-run `python -m nocodeanalytics.ingest` whenever the CSVs change; it rebuilds the database from scratch.
 
 ### What carries over and what doesn't
 
 - **Works as-is:** the metric definitions, the 60-day signup and 30-day activation windows (set in
-  `olist_demo/config.py`), channel filters, the segment drill-down, coverage warnings, the downloads, and
+  `nocodeanalytics/config.py`), channel filters, the segment drill-down, coverage warnings, the downloads, and
   `tests/test_reporting.py`'s comparison against an independent pandas implementation.
 - **Olist-specific:** the reference numbers below, the hard-coded Q1 2018 baseline test, and the demo
   script's example questions.
 - **Needs code changes:** a different business question, such as customer churn or delivery times. That
-  means new metric SQL in `olist_demo/reporting.py`, new query specs in `sql_agent.py`, and an updated
+  means new metric SQL in `nocodeanalytics/reporting.py`, new query specs in `sql_agent.py`, and an updated
   coordinator prompt in `coordinator.py`.
 
 ## Reference numbers (rehearsal baseline, Kaggle Olist data)
@@ -291,9 +298,72 @@ search) and 117 s (direct leads CSV), with 11 model calls and 11 MCP calls in to
 ## Watching the backend
 
 The terminal running `streamlit run app.py` logs each step: the graph steps, every model call with its role
-and duration, and every MCP tool call with its phase and row count. Set `OLIST_LOG_LEVEL=DEBUG` to also print
+and duration, and every MCP tool call with its phase and row count. Set `NOCODEANALYTICS_LOG_LEVEL=DEBUG` to also print
 raw model output. In a second terminal, `ollama ps` shows the loaded model and whether it runs on CPU or GPU,
 and `journalctl -u ollama -f` follows the Ollama server log.
+
+## LangSmith tracing (optional)
+
+NoCodeAnalytics can send a trace of each request to [LangSmith](https://smith.langchain.com), in a project
+named **NoCodeAnalytics**. Tracing is off by default. The app works the same with it off or with no API key.
+
+### Turn it on
+
+1. Copy the template. `.env` is git-ignored, so your key stays on your machine:
+
+   ```bash
+   cp .env.example .env
+   ```
+
+2. Edit `.env`. Paste your key (LangSmith → Settings → API Keys) and switch tracing on:
+
+   ```bash
+   LANGSMITH_TRACING=true
+   LANGSMITH_API_KEY=lsv2_...your key...
+   ```
+
+   For an EU or self-hosted LangSmith, also set `LANGSMITH_ENDPOINT`.
+
+3. Restart `streamlit run app.py`. In the sidebar, **Developer diagnostics** should show
+   `LangSmith tracing: on → LangSmith project “NoCodeAnalytics” (metadata only)`.
+
+Settings already exported in your shell take precedence over `.env`.
+
+### What gets traced
+
+Every trace carries the same **request ID** in its metadata (`request_id`, also set as `thread_id`). That links
+every step of one report request: its clarification turns, approvals, runs and downloads. A message the
+coordinator treats as a different investigation gets a new request ID.
+
+| Trace | When | Contents (metadata only) |
+| --- | --- | --- |
+| `chat_turn` | every chat message | turn number, message length, brief scope before and after, status (clarify / plan / out of scope), number of open questions; child spans for the catalog lookup, the coordinator model call and the decision |
+| `approved_report_run` | **Run report** clicked | first child `plan_approval` (approval time, plan fingerprint), then each graph step: SQL agent calls, every FastMCP query (purpose, scope, row count, time, seconds after approval), `decide_followup` (rule, outcome, reason), the optional drill-down, the detail extract, the report writer (model, token counts, findings count) and `assemble` |
+| `export_pdf`, `export_data` | a download is clicked | file name, type, size, and the CSV file names with row and column counts |
+
+**Approval evidence.** The `approved_report_run` output includes `approved_at`, `first_data_query_at`,
+`first_query_seconds_after_approval`, `all_queries_after_approval` and `data_queries_before_first_approval`,
+which should be 0. Each `mcp.run_readonly_query` span also records `after_approval`.
+
+**Privacy.** By default traces contain no chat messages, prompts, model output or SQL; only sizes, counts,
+timings, statuses, model names and the report scope (dates, sources, metrics). Result rows and file contents
+are never sent. To include prompts, messages, model output and SQL while debugging, set
+`NOCODEANALYTICS_TRACE_CONTENT=true` in `.env`. LangChain and LangGraph's own automatic tracing stays
+switched off, because it would upload the full graph state, including result tables.
+
+Tracing problems, such as a wrong key or no network, appear as ordinary warnings in the Streamlit terminal and
+never stop a report. No separate local trace log is written; `build/run_log.jsonl` keeps its per-run summary.
+
+### Find the trace for one approved report
+
+1. Run a report as usual and click **Run report**. The Report view's caption shows
+   `LangSmith request ID <id>`; the sidebar diagnostics and the terminal log (`=== APPROVED run (request <id> …`)
+   show it too.
+2. In LangSmith, open the **NoCodeAnalytics** project.
+3. Filter runs by metadata `request_id` = `<id>`, or open the project's **Threads** view and pick that ID. You'll
+   see the request's `chat_turn` traces, the `approved_report_run` trace and any `export_*` traces in time order.
+4. Open `approved_report_run`. `plan_approval` comes first; every `mcp.run_readonly_query` span starts after it.
+   The run's output shows the approval timing fields above.
 
 ## Troubleshooting
 
@@ -303,7 +373,9 @@ and `journalctl -u ollama -f` follows the Ollama server log.
 | A chat reply takes a long time | `qwen3:8b` is generating on CPU. Watch the Streamlit terminal log; `ollama ps` should list the model. The first message after 30 idle minutes also reloads the model. |
 | `Missing Olist CSV files` page | Put the four CSVs in `data/` (see above) or set `OLIST_DATA_DIR`. |
 | Model shows `not installed` in diagnostics | `ollama pull qwen3:8b`, or point the `*_MODEL` env vars at an installed tag. |
-| Numbers look wrong after replacing CSVs | Rebuild with `python -m olist_demo.ingest`, then restart the app. |
+| Diagnostics say `LangSmith tracing: off: … API key is empty` | Add `LANGSMITH_API_KEY` to `.env` and restart the app. |
+| Tracing is on but nothing appears in LangSmith | Check the Streamlit terminal for LangSmith warnings (wrong key or region). EU accounts need `LANGSMITH_ENDPOINT=https://eu.api.smith.langchain.com`. |
+| Numbers look wrong after replacing CSVs | Rebuild with `python -m nocodeanalytics.ingest`, then restart the app. |
 
 ## Timing and risks
 

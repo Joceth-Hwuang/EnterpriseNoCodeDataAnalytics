@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1920" height="1080" viewBox="0 0 1920 1080" font-family="Segoe UI, Helvetica Neue, Arial, DejaVu Sans, sans-serif" role="img" aria-labelledby="t d">
 <title id="t">From Business Question to Approved Report</title>
-<desc id="d">Olist capstone workflow: set up once (CSVs, SQLite reporting layer, definitions, agent roles); per request (plain-English request, clarification, plan, approval gate, SQL agent, FastMCP, read-only SQLite, result inspection with at most one follow-up, report agent, Python rendering); outputs (dashboard, PDF and data downloads from the same saved results, numbers checked against reference queries).</desc>
+<desc id="d">NoCodeAnalytics workflow over the Olist seller-funnel data: set up once (CSVs, SQLite reporting layer, definitions, agent roles); per request (plain-English request, clarification, plan, approval gate, SQL agent, FastMCP, read-only SQLite, result inspection with at most one follow-up, report agent, Python rendering); outputs (dashboard, PDF and data downloads from the same saved results, numbers checked against reference queries).</desc>
 <defs>
 <marker id="ah_15803d" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#15803d"/></marker>
 <marker id="ah_334155" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#334155"/></marker>
@@ -11,7 +11,7 @@
 </defs>
 <rect width="1920" height="1080" fill="#f8fafc"/>
 <text x="60" y="66" font-size="42" font-weight="bold" text-anchor="start" fill="#0f172a">From Business Question to Approved Report</text>
-<text x="60" y="103" font-size="20" font-weight="normal" text-anchor="start" fill="#475569">Olist seller-funnel capstone · runs locally: Streamlit · LangGraph · Ollama · FastMCP · SQLite</text>
+<text x="60" y="103" font-size="20" font-weight="normal" text-anchor="start" fill="#475569">NoCodeAnalytics · Olist seller-funnel data · Streamlit · LangGraph · Ollama · FastMCP · SQLite</text>
 <rect x="1268" y="86" width="22" height="22" rx="5" fill="#2b6cb0" stroke="#2b6cb0" stroke-width="1"/>
 <text x="1298" y="104" font-size="18" font-weight="normal" text-anchor="start" fill="#475569">AI agent</text>
 <rect x="1396.8" y="86" width="22" height="22" rx="5" fill="#0f766e" stroke="#0f766e" stroke-width="1"/>

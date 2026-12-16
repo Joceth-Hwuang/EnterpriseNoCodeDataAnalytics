@@ -8,6 +8,7 @@ import time
 import ollama
 
 from . import config
+from . import tracing
 from .log import log
 
 _client = None
@@ -35,20 +36,28 @@ def chat(model: str, system: str, user: str, schema: dict | None = None, tempera
     kwargs = {}
     if model.startswith("qwen3"):
         kwargs["think"] = False
-    resp = client().chat(
-        model=model,
-        messages=[{"role": "system", "content": system}, {"role": "user", "content": user}],
-        format=schema or "",
-        options={"temperature": temperature, "num_predict": num_predict, "num_ctx": 8192},
-        keep_alive="30m",
-        **kwargs,
-    )
+    inputs = {"model": model, "prompt_chars": len(system) + len(user), "structured_output": bool(schema),
+              **tracing.content(system=system, user=user)}
+    with tracing.span(role, "llm", inputs=inputs,
+                      metadata={"ls_provider": "ollama", "ls_model_name": model, "agent_role": role}) as sp:
+        resp = client().chat(
+            model=model,
+            messages=[{"role": "system", "content": system}, {"role": "user", "content": user}],
+            format=schema or "",
+            options={"temperature": temperature, "num_predict": num_predict, "num_ctx": 8192},
+            keep_alive="30m",
+            **kwargs,
+        )
+        text = resp.message.content or ""
+        n_in, n_out = getattr(resp, "prompt_eval_count", 0) or 0, getattr(resp, "eval_count", 0) or 0
+        sp.outputs = {"seconds": round(time.monotonic() - t0, 1), "output_chars": len(text),
+                      "usage_metadata": {"input_tokens": n_in, "output_tokens": n_out, "total_tokens": n_in + n_out},
+                      **tracing.content(output=text)}
     STATS["model_calls"] += 1
     STATS["model_seconds"] += time.monotonic() - t0
-    log.info("  %s: %s replied in %.1f s (%d tokens out)", role, model, time.monotonic() - t0,
-             getattr(resp, "eval_count", 0) or 0)
-    log.debug("  %s output: %s", role, (resp.message.content or "")[:2000])
-    return resp.message.content or ""
+    log.info("  %s: %s replied in %.1f s (%d tokens out)", role, model, time.monotonic() - t0, n_out)
+    log.debug("  %s output: %s", role, text[:2000])
+    return text
 
 
 def chat_json(model: str, system: str, user: str, schema: dict, **kw) -> dict:

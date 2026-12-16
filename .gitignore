@@ -5,3 +5,7 @@ __pycache__/
 build/
 data/*.csv
 data/.complete/
+# local secrets and settings (template: .env.example)
+.env
+.env.*
+!.env.example

@@ -1,6 +1,6 @@
 """Load the Olist CSVs into a local SQLite reporting database and profile coverage.
 
-Run:  python -m olist_demo.ingest
+Run:  python -m nocodeanalytics.ingest
 """
 from __future__ import annotations
 

@@ -91,6 +91,7 @@ def update_brief(message: str, brief: ReportBrief, pending: list[str], catalog: 
     if rtype == "new_request" and not SAME.search(message) and (brief.cohort_start or brief.metrics) and not pending:
         if period.get("cohort_start") or period.get("pending_quarter") or period.get("pending_month"):
             brief = ReportBrief()
+            it["_new_request"] = True  # a different investigation: new request ID and fresh approval
     b = brief.model_copy(deep=True)
     b.unsupported_reason = None
 

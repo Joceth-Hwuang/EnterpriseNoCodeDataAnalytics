@@ -5,7 +5,8 @@ from fastmcp import FastMCP
 
 from . import reporting
 
-mcp = FastMCP("olist-reporting", instructions="Read-only Olist seller-funnel reporting tools.")
+mcp = FastMCP("nocodeanalytics-reporting",
+              instructions="NoCodeAnalytics read-only reporting tools over the Olist seller-funnel data.")
 
 
 @mcp.tool

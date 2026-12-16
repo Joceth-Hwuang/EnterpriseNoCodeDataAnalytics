@@ -11,8 +11,10 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 from matplotlib.backends.backend_pdf import PdfPages  # noqa: E402
 
-from . import charts, reporting  # noqa: E402
+from . import charts, reporting, tracing  # noqa: E402
 from .metrics import fmt_rate  # noqa: E402
+
+BRAND = "NoCodeAnalytics · Olist seller-funnel report"
 
 TABLE_FILES = {
     "by_source": ("chart_data_by_lead_source.csv",
@@ -38,14 +40,30 @@ def table_filename(name: str, bundle: dict) -> tuple[str, str]:
     return fn, desc
 
 
+def _data_tables(bundle: dict) -> list[str]:
+    return [n for n in ("by_source", "segment_drilldown", "detail") if n in bundle["tables"]]
+
+
+def data_file(bundle: dict) -> tuple[str, str]:
+    """(file name, mime) of the data download, without building it."""
+    names = _data_tables(bundle)
+    if len(names) == 1:
+        return table_filename(names[0], bundle)[0], "text/csv"
+    return f"nocodeanalytics_data_{bundle['run_id']}.zip", "application/zip"
+
+
+def pdf_file(bundle: dict) -> str:
+    return f"nocodeanalytics_report_{bundle['run_id']}.pdf"
+
+
 def build_data(bundle: dict) -> tuple[bytes, str, str]:
     """One CSV when there is a single table, otherwise a ZIP of clearly named CSVs plus a manifest."""
-    names = [n for n in ("by_source", "segment_drilldown", "detail") if n in bundle["tables"]]
+    names = _data_tables(bundle)
     if len(names) == 1:
         df = bundle["tables"][names[0]]
         return df.to_csv(index=False).encode(), table_filename(names[0], bundle)[0], "text/csv"
     buf = io.BytesIO()
-    manifest = [f"Olist seller funnel report — {bundle['period_label']} — run {bundle['run_id']}",
+    manifest = [f"NoCodeAnalytics report — Olist seller funnel — {bundle['period_label']} — run {bundle['run_id']}",
                 f"Cohort: first contact {bundle['cohort_start']} to {bundle['cohort_end_incl']}; "
                 f"sources: {', '.join(bundle['brief']['sources']) or 'all'}", ""]
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
@@ -54,11 +72,12 @@ def build_data(bundle: dict) -> tuple[bytes, str, str]:
             z.writestr(fn, bundle["tables"][n].to_csv(index=False))
             manifest.append(f"{fn}: {desc} ({len(bundle['tables'][n])} rows)")
         z.writestr("README.txt", "\n".join(manifest) + "\n")
-    return buf.getvalue(), f"olist_seller_funnel_{bundle['run_id']}.zip", "application/zip"
+    return buf.getvalue(), f"nocodeanalytics_data_{bundle['run_id']}.zip", "application/zip"
 
 
 def _text_page(pdf, title: str, blocks: list[tuple[str, str]]):
     fig = plt.figure(figsize=(8.27, 11.69))
+    fig.text(0.07, 0.975, BRAND, fontsize=9, color="#475569", va="top")
     y = 0.95
     fig.text(0.07, y, title, fontsize=15, fontweight="bold", va="top")
     y -= 0.05
@@ -75,6 +94,7 @@ def _text_page(pdf, title: str, blocks: list[tuple[str, str]]):
                     pdf.savefig(fig)
                     plt.close(fig)
                     fig = plt.figure(figsize=(8.27, 11.69))
+                    fig.text(0.07, 0.975, BRAND, fontsize=9, color="#475569", va="top")
                     y = 0.95
                 fig.text(0.07, y, line, fontsize=9.2, va="top", family="DejaVu Sans")
                 y -= 0.018
@@ -114,6 +134,7 @@ def build_pdf(bundle: dict) -> bytes:
         ctx = bundle["chart_ctx"]
         for cid in n["charts"]:
             fig = charts.render(cid, bundle["tables"], ctx)
+            fig.text(0.99, 0.005, BRAND, fontsize=7, color="#475569", ha="right", va="bottom")
             pdf.savefig(fig)
             plt.close(fig)
 
@@ -128,4 +149,33 @@ def build_pdf(bundle: dict) -> bytes:
         d = pdf.infodict()
         d["Title"] = n["title"]
         d["Subject"] = f"Olist seller funnel {bundle['period_label']}"
+        d["Author"] = d["Creator"] = "NoCodeAnalytics"
     return buf.getvalue()
+
+
+# ---------- traced entry points for the download buttons (run on click) ----------
+
+def traced_pdf(bundle: dict) -> bytes:
+    """Build the PDF and record basic export metadata (never file contents) against the request ID."""
+    with tracing.span("export_pdf", "chain", inputs={"run_id": bundle["run_id"], "format": "pdf"},
+                      request_id=bundle.get("request_id"), metadata={"run_id": bundle["run_id"]}) as sp:
+        data = build_pdf(bundle)
+        sp.outputs = {"filename": pdf_file(bundle), "mime": "application/pdf", "bytes": len(data),
+                      "charts": list(bundle["narrative"]["charts"]),
+                      "has_recommendation": bool(bundle["narrative"].get("recommendation"))}
+    tracing.flush()
+    return data
+
+
+def traced_data(bundle: dict) -> bytes:
+    """Build the CSV/ZIP and record file names and row counts (never rows) against the request ID."""
+    with tracing.span("export_data", "chain", inputs={"run_id": bundle["run_id"], "format": "csv/zip"},
+                      request_id=bundle.get("request_id"), metadata={"run_id": bundle["run_id"]}) as sp:
+        data, fn, mime = build_data(bundle)
+        sp.outputs = {"filename": fn, "mime": mime, "bytes": len(data),
+                      "files": [{"name": table_filename(n, bundle)[0], "rows": int(len(bundle["tables"][n])),
+                                 "columns": int(bundle["tables"][n].shape[1])} for n in _data_tables(bundle)],
+                      "filtered_detail_included": "detail" in bundle["tables"]
+                      and bundle["brief"].get("detail_extract") == "activated_sellers"}
+    tracing.flush()
+    return data
