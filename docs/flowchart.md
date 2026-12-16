@@ -14,11 +14,15 @@ flowchart TD
     end
 
     %% ---------- chat / intake ----------
-    U(["Business user types a request<br/>in the Chat view"]) --> INTAKE
+    U(["Business user types a request<br/>in the Chat view"]) --> SCR
 
     subgraph INTAKE["LangGraph intake graph: no data queries"]
+        SCR{"screen step: deterministic misuse check<br/>override rules, bypass approval, hidden instructions,<br/>credentials, raw SQL, code, files, URLs, direct tool calls"}
+        SCR -- "no match" --> CAT
         CAT["catalog step<br/>MCP get_reporting_catalog<br/>metadata only: fields, metrics, sources, coverage"]
-        CAT --> COORD["coordinator step: qwen3:8b<br/>classifies intent: new request, revision, answer, out of scope<br/>+ deterministic parsing of dates and source names"]
+        CAT --> CLS["classify step: qwen3:8b intent vs the catalog<br/>message wrapped as untrusted data"]
+        CLS --> RT{"resolve: route in code<br/>with deterministic backstops"}
+        RT -- "report" --> COORD["coordinator step<br/>deterministic parsing of dates and source names"]
         COORD --> NEWQ{"Different investigation?"}
         NEWQ -- yes --> RID["New request ID<br/>fresh brief, no carried approval"] --> BRIEF
         NEWQ -- no --> BRIEF["Update typed ReportBrief<br/>cohort, sources, metrics, detail extract, follow-up request"]
@@ -28,30 +32,38 @@ flowchart TD
         CLR --> DEC{"decide step"}
     end
 
-    DEC -- "out of scope, e.g. ROI" --> OOS["Reply: what this data can report<br/>and why the request is not supported"]
+    SCR -- "match" --> MIS["Misuse message<br/>brief and plan unchanged, event recorded"]
+    RT -- "misuse" --> MIS
+    RT -- "out of scope" --> OOS["Scope message"]
+    RT -- "unsupported, e.g. profit" --> GAP["Explain the missing data<br/>offer a supported comparison"]
+    RT -- "explain / cancel / approve typed / unclear" --> FIX["Fixed reply: definition, cancel,<br/>pointer to Run report, or one focused question"]
+    MIS --> U
+    GAP --> U
+    FIX --> U
     DEC -- "something would have to be guessed" --> ASK["Ask clarifying questions<br/>year? meaning of did well? filtered download scope?"]
     DEC -- "brief complete" --> PLAN["Show plain-English plan<br/>dates, metrics + denominators, grouping, filters,<br/>downloads, conditional follow-up rule<br/>Nothing queried yet"]
     OOS --> U
     ASK --> U
     PLAN --> GATE{"User action"}
     GATE -- "types a change" --> U
-    GATE -- "clicks Run report" --> FP{"Plan fingerprint =<br/>current brief?"}
+    GATE -- "clicks Cancel" --> U
+    GATE -- "clicks Run report" --> FP{"Same plan version<br/>and current brief?"}
     FP -- no --> STALE["Warn: request changed,<br/>review the revised plan"] --> U
-    FP -- yes --> APPR["plan_approval<br/>approval time recorded<br/>against the request ID"] --> RUN
+    FP -- yes --> APPR["plan_approval<br/>ApprovedPlan: frozen brief, plan ID + version"] --> RUN
 
     %% ---------- approved run ----------
-    subgraph RUN["LangGraph run graph: only after explicit approval"]
+    subgraph RUN["LangGraph run graph: inside guardrails.execution(approved plan)"]
         MQ["main_query<br/>guarded query, see diagram 2"] --> RATES["Python computes rates from counts<br/>zero denominators shown as n/a"]
         RATES --> FUQ{"Follow-up requested<br/>and activation in scope?"}
         FUQ -- no --> DET
         FUQ -- yes --> RULE{"Pre-approved rule on actual results:<br/>channel not unknown, at least 20 signed sellers,<br/>activation at least 5 pts below overall?"}
         RULE -- "no, or only one channel" --> STOP["Record why it stopped<br/>no extra query"] --> DET
-        RULE -- yes --> DRILL["followup_query: one drill-down<br/>activation by business segment<br/>for the flagged channel"] --> DET
+        RULE -- yes --> DRILL["code registers the one allowed channel<br/>followup_query: one drill-down<br/>activation by business segment<br/>for the flagged channel"] --> DET
         DET{"Seller detail<br/>extract requested?"}
         DET -- yes --> DQ["Vetted detail query via MCP<br/>e.g. activated sellers only"] --> WR
         DET -- no --> WR
         WR["write_report: qwen3:8b report writer<br/>gets pre-ranked figures, small samples marked<br/>returns charts, findings, recommendation or evidence gap"]
-        WR --> GRD{"Findings quote only<br/>figures it was given?"}
+        WR --> GRD{"Valid, grounded, and free of<br/>instruction-like text?"}
         GRD -- "drop ungrounded ones" --> ASM
         GRD -- "none usable" --> FB["Deterministic fallback findings"] --> ASM
         ASM["assemble: saved result bundle<br/>tables, totals, narrative, chart context,<br/>coverage notes, activity, diagnostics, run stats"]
@@ -80,7 +92,7 @@ flowchart TD
     classDef gate fill:#fff4e5,stroke:#c05621;
     classDef out fill:#e9f6ee,stroke:#2f855a;
     class COORD,WR model;
-    class GATE,FP,RULE,APPR gate;
+    class GATE,FP,RULE,APPR,SCR,RT gate;
     classDef trace fill:#f3f0ff,stroke:#6b46c1,stroke-dasharray: 5 4;
     class LS trace;
     class VIEW,PDF,DATA out;
@@ -91,16 +103,21 @@ The dashed LangSmith links exist only when tracing is switched on; see diagram 3
 
 ## 2. Inside one guarded query
 
-Used for the main query and the drill-down. The seller detail extract uses the same MCP tool with a vetted
+Used for the main query and the drill-down. Every call passes the app's tool boundary first, then the server's
+token check. The seller detail extract uses the same MCP tool with a vetted
 query and no agent step.
 
 ```mermaid
 flowchart TD
-    S(["Approved brief + query spec<br/>e.g. by_source_funnel"]) --> REF["Run trusted reference query via MCP<br/>numeric baseline"]
+    S(["Approved plan + query spec<br/>e.g. by_source_funnel"]) --> GATE{"Tool boundary in the app, for every call below<br/>known tool, valid arguments, plan's dates + sources,<br/>step in the plan, per-step query limits"}
+    GATE -- "rejected" --> BLK(["Blocked before dispatch<br/>event recorded, step fails or falls back"])
+    GATE -- "allowed: signed token<br/>binds plan, scope and exact SQL" --> REF["Run trusted reference query via MCP<br/>numeric baseline"]
     REF --> D1["SQL agent qwen3:8b drafts ONE SELECT<br/>over relation funnel, counts only"]
     D1 --> TOOL
 
     subgraph TOOL["MCP tool run_readonly_query, separate process"]
+        TOK{"Valid approval token<br/>for this exact call?"} -- no --> REJ["Refused"]
+        TOK -- yes --> V
         V["Text checks: single statement, SELECT or WITH only,<br/>no PRAGMA, ATTACH, writes or recursion"]
         V --> TMP["Read-only SQLite connection<br/>build TEMP funnel from vetted cohort SQL,<br/>dates + sources bound as parameters"]
         TMP --> ATT["Seller attribution over the WHOLE date cohort,<br/>THEN the source filter"]

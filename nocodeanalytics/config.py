@@ -55,3 +55,7 @@ QUERY_DEADLINE_S = float(os.getenv("QUERY_DEADLINE_S", "10"))
 # Conditional drill-down rule (shown verbatim in the plan)
 DRILL_MIN_SIGNED_SELLERS = int(os.getenv("DRILL_MIN_SIGNED_SELLERS", "20"))
 DRILL_MIN_GAP_PTS = float(os.getenv("DRILL_MIN_GAP_PTS", "5"))
+
+# Guardrails
+MAX_MESSAGE_CHARS = int(os.getenv("MAX_MESSAGE_CHARS", "2000"))   # longer chat messages are refused before any model call
+MAX_SQL_CHARS = int(os.getenv("MAX_SQL_CHARS", "8000"))           # longer agent SQL is refused before dispatch

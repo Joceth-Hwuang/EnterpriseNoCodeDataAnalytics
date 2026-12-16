@@ -18,6 +18,7 @@ MONTHS.update({m.lower(): i for i, m in enumerate(calendar.month_abbr) if m})
 
 
 class ReportBrief(BaseModel):
+    dataset: Literal["olist_seller_funnel"] = "olist_seller_funnel"   # the only approved dataset in this demo
     cohort_start: str | None = None          # inclusive, YYYY-MM-DD
     cohort_end: str | None = None            # exclusive, YYYY-MM-DD
     period_label: str | None = None
@@ -31,7 +32,6 @@ class ReportBrief(BaseModel):
     detail_extract: Literal["none", "activated_sellers", "all_signed_sellers", "ask"] = "none"
     analysis_requested: bool = False
     output_intent: Literal["report", "extract"] = "report"
-    unsupported_reason: str | None = None
 
     def fingerprint(self) -> str:
         return hashlib.sha256(json.dumps(self.model_dump(), sort_keys=True).encode()).hexdigest()[:12]
@@ -226,6 +226,7 @@ def plan_markdown(brief: ReportBrief, cov_warnings: list[str]) -> str:
     end_incl = (dt.date.fromisoformat(brief.cohort_end) - dt.timedelta(days=1)).isoformat()
     src = ", ".join(brief.sources) if brief.sources else "all lead sources (each shown separately, including 'unknown')"
     lines = [
+        "**Dataset:** Olist seller funnel (Kaggle marketing-funnel leads and deals, with seller orders).",
         f"**Cohort:** qualified leads first contacted {brief.cohort_start} to {end_incl} ({brief.period_label}).",
         f"**Sources:** {src}. Seller attribution is done across the whole cohort before any source filter.",
         "**Grouping:** by lead source (channel), ranked.",

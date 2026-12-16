@@ -42,6 +42,31 @@ METRICS = {
     "activation_rate": "activated_sellers / signed_sellers (signed sellers with no observed order stay in the denominator).",
 }
 
+# Plain-English definitions, used to answer "how was this calculated?" without a model or a query.
+METRIC_EXPLANATIONS = {
+    "qualified_leads": "**Qualified leads** count the distinct marketing-qualified leads whose first contact falls in the "
+                       "chosen period.",
+    "signup_rate": "**Signup rate** = leads with a recorded deal win within 0–60 days of first contact ÷ all qualified "
+                   "leads in the cohort.",
+    "signed_sellers": "**Signed sellers** are distinct sellers, each credited to their earliest qualifying win in the "
+                      "whole cohort. Source filters apply after this attribution.",
+    "activation_rate": "**Activation rate** = signed sellers whose first delivered order was placed within 30 days of "
+                       "signing ÷ all signed sellers. Sellers with no observed order stay in the denominator.",
+}
+
+# Reporting questions these data cannot answer: what is missing, and the closest supported alternative.
+UNSUPPORTED = {
+    "cost": {"topic": "profit, margin, return on investment or marketing spend",
+             "needs": "cost or spend data",
+             "offer": "compare channels by 60-day signup rate or 30-day activation rate"},
+    "revenue": {"topic": "revenue or order value",
+                "needs": "order values, which are not in the reporting layer",
+                "offer": "count activated sellers (a first delivered order within 30 days of signing) by channel"},
+    "customer": {"topic": "customers, reviews or delivery performance",
+                 "needs": "customer, review and delivery data, which are not in this reporting catalog",
+                 "offer": "report the seller funnel (leads, signups and activation) by lead source"},
+}
+
 ALLOWED_FUNCTIONS = {
     "count", "sum", "avg", "min", "max", "total", "round", "coalesce", "ifnull", "nullif", "iif",
     "abs", "lower", "upper", "substr", "substring", "length", "trim", "date", "datetime", "strftime",
@@ -146,6 +171,20 @@ def get_reporting_catalog() -> dict:
             "order_purchase_min", "order_dense_coverage_end", "deal_count", "deal_sellers",
             "deal_sellers_with_any_order", "leads_missing_source", "repeated_seller_ids_in_deals",
             "deals_won_before_first_contact")},
+        # Scope allowlist: the only things NoCodeAnalytics does. The coordinator classifies every turn against it.
+        "datasets": [
+            {"name": "Olist seller funnel", "source": "Kaggle olistbr/marketing-funnel-olist and "
+                                                     "olistbr/brazilian-ecommerce",
+             "contents": "qualified marketing leads, closed deals and seller orders"},
+        ],
+        "dimensions": ["lead source (channel)", "seller business segment (one approved drill-down)",
+                       "first-contact period (cohort)"],
+        "exports": ["browser dashboard with charts", "PDF report", "CSV of the result tables",
+                    "ZIP of result tables with an optional, labelled seller detail extract"],
+        "controls": ["answer a clarifying question", "revise the plan", "cancel the plan",
+                     "approve the plan with the Run report button", "ask how a report metric was calculated"],
+        "metric_explanations": METRIC_EXPLANATIONS,
+        "unsupported": UNSUPPORTED,
         "notes": [
             "Data are historical and sampled. A missing qualifying order means no activation observed in these data.",
             f"Only {m['deal_sellers_with_any_order']} of {m['deal_sellers']} signed sellers appear in the order sample at all.",

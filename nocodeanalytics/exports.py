@@ -1,4 +1,7 @@
-"""PDF and data exports built only from the saved report bundle (no model calls, no queries)."""
+"""PDF and data exports built only from the saved report bundle (no model calls, no queries).
+
+The download buttons call traced_pdf()/traced_data(), which first check that the bundle is an approved run of the
+same session (guardrails.check_export)."""
 from __future__ import annotations
 
 import io
@@ -11,7 +14,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 from matplotlib.backends.backend_pdf import PdfPages  # noqa: E402
 
-from . import charts, reporting, tracing  # noqa: E402
+from . import charts, guardrails, reporting, tracing  # noqa: E402
 from .metrics import fmt_rate  # noqa: E402
 
 BRAND = "NoCodeAnalytics · Olist seller-funnel report"
@@ -65,7 +68,10 @@ def build_data(bundle: dict) -> tuple[bytes, str, str]:
     buf = io.BytesIO()
     manifest = [f"NoCodeAnalytics report — Olist seller funnel — {bundle['period_label']} — run {bundle['run_id']}",
                 f"Cohort: first contact {bundle['cohort_start']} to {bundle['cohort_end_incl']}; "
-                f"sources: {', '.join(bundle['brief']['sources']) or 'all'}", ""]
+                f"sources: {', '.join(bundle['brief']['sources']) or 'all'}",
+                f"Approved plan: {bundle.get('plan_id', 'n/a')} (version {bundle.get('plan_version', 'n/a')}), "
+                f"request {bundle.get('request_id', 'n/a')}"]
+    manifest += [f"WARNING: {x}" for x in bundle.get("result_notes", [])] + [""]
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
         for n in names:
             fn, desc = table_filename(n, bundle)
@@ -117,7 +123,10 @@ def build_pdf(bundle: dict) -> bytes:
         blocks = [
             ("p", f"Date range: first contact {bundle['cohort_start']} to {bundle['cohort_end_incl']} "
                   f"({bundle['period_label']}).  Sources: {', '.join(bundle['brief']['sources']) or 'all lead sources'}."),
-            ("p", f"Generated {bundle['created_at']} · run {bundle['run_id']}"),
+            ("p", f"Generated {bundle['created_at']} · run {bundle['run_id']} · approved plan "
+                  f"{bundle.get('plan_id', 'n/a')} (version {bundle.get('plan_version', 'n/a')})"),
+            *([("h", "Incomplete results"), ("p", "\n".join(bundle["result_notes"]))]
+              if bundle.get("result_notes") else []),
             ("h", "Key figures"), ("p", "\n".join(kpi)),
             ("h", "Summary"), ("p", n.get("summary", "")),
             ("h", "Findings"),
@@ -155,24 +164,28 @@ def build_pdf(bundle: dict) -> bytes:
 
 # ---------- traced entry points for the download buttons (run on click) ----------
 
-def traced_pdf(bundle: dict) -> bytes:
+def traced_pdf(bundle: dict, session_id: str | None = None) -> bytes:
     """Build the PDF and record basic export metadata (never file contents) against the request ID."""
+    guardrails.check_export(bundle, session_id)
     with tracing.span("export_pdf", "chain", inputs={"run_id": bundle["run_id"], "format": "pdf"},
                       request_id=bundle.get("request_id"), metadata={"run_id": bundle["run_id"]}) as sp:
         data = build_pdf(bundle)
         sp.outputs = {"filename": pdf_file(bundle), "mime": "application/pdf", "bytes": len(data),
+                      "plan_id": bundle.get("plan_id"), "complete": bundle.get("complete", True),
                       "charts": list(bundle["narrative"]["charts"]),
                       "has_recommendation": bool(bundle["narrative"].get("recommendation"))}
     tracing.flush()
     return data
 
 
-def traced_data(bundle: dict) -> bytes:
+def traced_data(bundle: dict, session_id: str | None = None) -> bytes:
     """Build the CSV/ZIP and record file names and row counts (never rows) against the request ID."""
+    guardrails.check_export(bundle, session_id)
     with tracing.span("export_data", "chain", inputs={"run_id": bundle["run_id"], "format": "csv/zip"},
                       request_id=bundle.get("request_id"), metadata={"run_id": bundle["run_id"]}) as sp:
         data, fn, mime = build_data(bundle)
         sp.outputs = {"filename": fn, "mime": mime, "bytes": len(data),
+                      "plan_id": bundle.get("plan_id"), "complete": bundle.get("complete", True),
                       "files": [{"name": table_filename(n, bundle)[0], "rows": int(len(bundle["tables"][n])),
                                  "columns": int(bundle["tables"][n].shape[1])} for n in _data_tables(bundle)],
                       "filtered_detail_included": "detail" in bundle["tables"]
