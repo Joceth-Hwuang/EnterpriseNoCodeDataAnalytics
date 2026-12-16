@@ -27,7 +27,7 @@ from pathlib import Path
 
 from . import catalog, config
 
-# Query runtimes installed on this branch. A dataset whose runtime lives elsewhere is listed but cannot be activated.
+# Query runtimes installed in this app. A dataset whose runtime lives elsewhere is listed but cannot be activated.
 ENGINES = {"adventureworksdw"}
 
 
@@ -63,7 +63,7 @@ def dataset_ids() -> list[str]:
 
 
 def listing() -> list[dict]:
-    """Every registered dataset configuration, with whether it can run on this branch."""
+    """Every registered dataset configuration, with whether it can run here."""
     out = []
     for i in dataset_ids():
         cfg = raw_config(i)
@@ -106,7 +106,7 @@ def _scope(dataset_id: str, cfg_hash: str, cpath: str, mtime_ns: int, size: int)
     engine = cfg.get("runtime", {}).get("engine")
     if engine not in ENGINES:
         where = cfg.get("runtime", {}).get("available_on")
-        raise DatasetConfigError(f"The {engine!r} query runtime is not installed on this branch"
+        raise DatasetConfigError(f"The {engine!r} query runtime is not installed in this app"
                                  + (f" (it is on {where})" if where else "") + ".")
     if not mtime_ns:
         raise DatasetConfigError(f"Catalog {cfg.get('catalog')!r} not found.")

@@ -1,6 +1,5 @@
 """NoCodeAnalytics: governed, no-code reporting over the approved scope of the active dataset configuration
-(datasets/*.json, each approving part of a versioned catalog). Local Streamlit demo, branch
-demo/adventureworks-ontology.
+(datasets/*.json, each approving part of a versioned catalog). Local Streamlit demo.
 
 Run:  streamlit run app.py
 """

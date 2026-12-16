@@ -4,9 +4,6 @@
 checked report: dashboard, written findings, PDF and CSV. Nothing touches the data until you approve a
 plain-English plan, and everything runs locally with an open model.
 
-> This is the `demo/adventureworks-ontology` branch: an AdventureWorksDW sales and inventory demo driven by a
-> versioned ontology catalog. `main` holds the earlier version of the project.
-
 ![Workflow: from business question to approved report](docs/nocodeanalytics-adventureworks-workflow.svg)
 
 ## Contents
@@ -359,7 +356,7 @@ Last live rehearsals (16 December 2026, `qwen3:8b` on CPU): `rehearse_demo.py` p
 
 - On CPU, an approved run takes several minutes. Report-writer findings are model text: every quoted number is
   checked, but read the wording once before presenting.
-- Out of scope on this branch: sales-amount totals and revenue, profit amounts and margins other than USD gross
+- Out of scope: sales-amount totals and revenue, profit amounts and margins other than USD gross
   margin % by product, non-USD currencies, customers, resellers as accounts, territories, promotions, employees,
   warehouse locations, a general upload wizard, IAM and cloud deployment.
 - Some rules are still code rather than catalog fields (report templates, the follow-up rule, the sales-fact join
@@ -377,8 +374,6 @@ Group project for the Agentic AI Enterprise course (December 2026).
   © Microsoft Corporation; the licence text is in
   [data/adventureworks/LICENSE-Microsoft-sql-server-samples.txt](data/adventureworks/LICENSE-Microsoft-sql-server-samples.txt).
   The company, products and figures are fictitious.
-- The earlier version of the project on `main` used the [Olist](https://www.kaggle.com/olistbr) Brazilian
-  e-commerce and marketing funnel datasets (CC BY-NC-SA 4.0). They are not used or included on this branch.
 
 ### Model
 
