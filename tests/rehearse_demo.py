@@ -56,10 +56,12 @@ def approve(at):
 
 
 def verify_exports(b, tag):
-    pdf = exports.build_pdf(b)
+    # Same calls as the app's download buttons (traced as export_pdf / export_data when tracing is on)
+    pdf = exports.traced_pdf(b)
     (OUT / f"{tag}.pdf").write_bytes(pdf)
     check(pdf[:5] == b"%PDF-" and len(pdf) > 10_000, f"{tag}: PDF generated ({len(pdf):,} bytes)")
-    data, fn, mime = exports.build_data(b)
+    data = exports.traced_data(b)
+    fn, mime = exports.data_file(b)
     (OUT / f"{tag}_{fn}").write_bytes(data)
     if fn.endswith(".zip"):
         z = zipfile.ZipFile(io.BytesIO(data))

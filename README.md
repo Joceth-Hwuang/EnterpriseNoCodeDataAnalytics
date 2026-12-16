@@ -307,8 +307,10 @@ Q1 2018 (first contact 2018-01-01 to 2018-03-31), by lead source:
 | `pytest tests` | Checks the SQL numbers against an independent pandas implementation, plus boundary cases and guardrails. No models. | ~2 s |
 | `python tests/rehearse_demo.py` | Drives the real app through the three demo conversations with live models and MCP. Checks clarification, approval gating, revision, figures vs reference, attribution order, follow-up trigger and stop, filtered export labelling, and that downloads equal the browser tables. Saves the PDFs and data to `build/rehearsal/`. | ~11 min on CPU |
 
-Last rehearsal (16 Dec 2026): **28/28 checks passed**. Runs took 249 s (Q1 with drill-down), 118 s (April paid
-search) and 117 s (direct leads CSV), with 11 model calls and 11 MCP calls in total.
+Last rehearsal (16 Dec 2026, LangSmith tracing on): **28/28 checks passed** in 612 s. Runs took 224 s (Q1 with
+drill-down), 112 s (April paid search) and 108 s (direct leads CSV), with 11 model calls and 11 MCP calls in
+total. The rehearsal builds downloads through the same traced functions as the app's buttons, so with tracing
+on its exports appear in LangSmith too.
 
 ## Watching the backend
 
