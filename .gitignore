@@ -9,3 +9,6 @@ data/.complete/
 .env
 .env.*
 !.env.example
+
+# editor settings (personal)
+.vscode/
