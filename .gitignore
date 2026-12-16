@@ -4,6 +4,8 @@ __pycache__/
 .pytest_cache/
 build/
 data/*.csv
+# AdventureWorksDW: the five source CSVs are committed; the installer archive they came from is not
+data/adventureworks/*.zip
 data/.complete/
 # local secrets and settings (template: .env.example)
 .env

@@ -1,0 +1,3 @@
+# Source data and the catalog are verified by SHA-256: store and check them out byte for byte.
+data/adventureworks/** -text
+catalog/*.json -text
