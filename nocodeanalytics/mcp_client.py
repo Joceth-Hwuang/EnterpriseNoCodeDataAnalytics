@@ -70,7 +70,8 @@ def call_tool(name: str, args: dict | None = None, phase: str = "", purpose: str
         if approved_at is not None:
             meta["seconds_after_approval"] = round((started - approved_at).total_seconds(), 2)
     inputs = {"tool": name, "phase": phase, "purpose": purpose,
-              **{k: args[k] for k in ("cohort_start", "cohort_end", "sources") if k in args},
+              **{k: args[k] for k in ("dataset", "period_start", "period_end", "as_of_date", "channels") if k in args},
+              **({"product_filter_count": len(args["products"])} if args.get("products") else {}),
               **({"sql_chars": len(args["sql"])} if "sql" in args else {}),
               **(tracing.content(sql=args["sql"]) if "sql" in args else {})}
     out, blocked = None, None
@@ -111,14 +112,16 @@ def call_tool(name: str, args: dict | None = None, phase: str = "", purpose: str
     return out
 
 
-def get_reporting_catalog(phase: str = "intake") -> dict:
-    return call_tool("get_reporting_catalog", phase=phase, purpose="catalog metadata")
+def get_reporting_catalog(dataset: str, phase: str = "intake") -> dict:
+    return call_tool("get_reporting_catalog", {"dataset": dataset}, phase=phase, purpose="catalog metadata")
 
 
-def run_readonly_query(sql: str, cohort_start: str, cohort_end: str, sources: list[str] | None = None,
+def run_readonly_query(dataset: str, sql: str, period_start: str, period_end: str, as_of_date: str,
+                       channels: list[str] | None = None, products: list[int] | None = None,
                        phase: str = "run", purpose: str = "", step: str | None = None,
                        role: str | None = None) -> dict:
-    """step: main | drilldown | detail; role: reference | agent | vetted (checked against the approved plan)."""
-    return call_tool("run_readonly_query", {"sql": sql, "cohort_start": cohort_start,
-                                            "cohort_end": cohort_end, "sources": list(sources or [])},
+    """step: main | drilldown; role: reference | agent (checked against the approved plan)."""
+    return call_tool("run_readonly_query", {"dataset": dataset, "sql": sql, "period_start": period_start, "period_end": period_end,
+                                            "as_of_date": as_of_date, "channels": list(channels or []),
+                                            "products": [int(p) for p in (products or [])]},
                      phase=phase, purpose=purpose, step=step, role=role)

@@ -1,0 +1,2701 @@
+{
+  "ontology_id": "adventureworksdw-sales-inventory",
+  "version": "1.1.0",
+  "status": "dataset_seed_requires_approval_for_a_new_mapping",
+  "scope": "All physical column definitions in five AdventureWorksDW CSV files. The source records remain in the CSV files.",
+  "source": {
+    "archive": "AdventureWorksDW-data-warehouse-install-script.zip",
+    "archive_sha256": "73c27309d17cd30bf5351665401106abf649d9f9a9ecb0c770682f6be965aba8",
+    "source_docs": "https://learn.microsoft.com/en-us/sql/samples/adventureworks-install-configure",
+    "schema_reference": "instawdbdw.sql inside the supplied archive",
+    "public_schema": "https://github.com/microsoft/sql-server-samples/blob/master/samples/databases/adventure-works/data-warehouse-install-script/instawdbdw.sql",
+    "file_format": {
+      "delimiter": "|",
+      "header_row": false,
+      "read_columns_by_ordinal": true,
+      "blank_or_nul_only_profiled_as_missing": true
+    },
+    "profile_notes": [
+      "Profiles are observations from the supplied archive, not rules for another dataset.",
+      "DimProduct has NUL-only placeholders in non-nullable Spanish and French name fields. Preserve the discrepancy and report it during onboarding.",
+      "The source files were read directly. No SQL Server installation script was executed."
+    ]
+  },
+  "concepts": {
+    "Product": {
+      "label": "Product",
+      "definition": "Warehouse product record, which can represent one version of a business product.",
+      "aliases": [
+        "item",
+        "product model",
+        "SKU"
+      ],
+      "grain": "One row per ProductKey."
+    },
+    "SalesOrderLine": {
+      "label": "Sales order line",
+      "definition": "Line of ordered merchandise recorded in the internet or reseller sales fact.",
+      "aliases": [
+        "sales line",
+        "order line"
+      ],
+      "grain": "One row per source channel, sales order number, and line number."
+    },
+    "InventoryPosition": {
+      "label": "Inventory position",
+      "definition": "Recorded stock balance, signed movement quantities, and unit cost for a product on a date.",
+      "aliases": [
+        "stock snapshot",
+        "inventory snapshot"
+      ],
+      "grain": "One row per ProductKey and DateKey. There is no location dimension."
+    },
+    "Date": {
+      "label": "Date",
+      "definition": "One day in the sample calendar with calendar and fiscal attributes.",
+      "aliases": [
+        "calendar day",
+        "reporting date"
+      ],
+      "grain": "One row per DateKey."
+    }
+  },
+  "tables": {
+    "DimProduct": {
+      "file": "DimProduct.csv",
+      "sha256": "8e06a201098caef67bf6e38a93042738329d9fba5dac0f3dedb3dffbdac5c4f5",
+      "concept": "Product",
+      "physical_schema": "dbo",
+      "row_identity": [
+        "ProductKey"
+      ],
+      "coverage": {
+        "date_column": "StartDate",
+        "from": "2003-07-01",
+        "to": "2013-07-01"
+      },
+      "profile": {
+        "rows": 606,
+        "distinct_row_keys": 606,
+        "duplicate_key_rows": 0,
+        "events": {
+          "repeated_product_code_rows": 102
+        }
+      },
+      "columns": [
+        {
+          "ordinal": 1,
+          "source_column": "ProductKey",
+          "sql_server_type": "int",
+          "source_declares_nullable": false,
+          "canonical_property": "product_key",
+          "label": "Warehouse product record key",
+          "role": "key",
+          "definition": "Surrogate key for a product dimension row. Use this key when joining facts to the product dimension.",
+          "exposure": "mapping_only",
+          "profile": {
+            "populated_rows": 606,
+            "empty_or_null_marker_rows": 0,
+            "minimum": "1",
+            "maximum": "606"
+          }
+        },
+        {
+          "ordinal": 2,
+          "source_column": "ProductAlternateKey",
+          "sql_server_type": "nvarchar(25)",
+          "source_declares_nullable": true,
+          "canonical_property": "product_code",
+          "label": "Product code",
+          "role": "dimension",
+          "definition": "Source business product code. It can occur on more than one version of a product record.",
+          "exposure": "candidate_for_approval",
+          "profile": {
+            "populated_rows": 606,
+            "empty_or_null_marker_rows": 0
+          }
+        },
+        {
+          "ordinal": 3,
+          "source_column": "ProductSubcategoryKey",
+          "sql_server_type": "int",
+          "source_declares_nullable": true,
+          "canonical_property": "product_subcategory_key",
+          "label": "Product subcategory key",
+          "role": "external_key",
+          "definition": "Reference to the product subcategory dimension. Category names require additional approved dimension tables.",
+          "exposure": "mapping_only",
+          "profile": {
+            "populated_rows": 397,
+            "empty_or_null_marker_rows": 209,
+            "minimum": "1",
+            "maximum": "37"
+          }
+        },
+        {
+          "ordinal": 4,
+          "source_column": "WeightUnitMeasureCode",
+          "sql_server_type": "nchar(3)",
+          "source_declares_nullable": true,
+          "canonical_property": "weight_unit",
+          "label": "Weight unit code",
+          "role": "dimension",
+          "definition": "Unit code attached to the product weight. Use the recorded unit before comparing values.",
+          "exposure": "candidate_for_approval",
+          "profile": {
+            "populated_rows": 282,
+            "empty_or_null_marker_rows": 324,
+            "observed_codes": [
+              "G",
+              "LB"
+            ]
+          }
+        },
+        {
+          "ordinal": 5,
+          "source_column": "SizeUnitMeasureCode",
+          "sql_server_type": "nchar(3)",
+          "source_declares_nullable": true,
+          "canonical_property": "size_unit",
+          "label": "Size unit code",
+          "role": "dimension",
+          "definition": "Unit code associated with the recorded product size where applicable.",
+          "exposure": "candidate_for_approval",
+          "profile": {
+            "populated_rows": 253,
+            "empty_or_null_marker_rows": 353,
+            "observed_codes": [
+              "CM"
+            ]
+          }
+        },
+        {
+          "ordinal": 6,
+          "source_column": "EnglishProductName",
+          "sql_server_type": "nvarchar(50)",
+          "source_declares_nullable": false,
+          "canonical_property": "product_name_en",
+          "label": "Product name",
+          "role": "dimension",
+          "definition": "English display name for the product. Use a product key or code for identity; names can repeat.",
+          "exposure": "candidate_for_approval",
+          "profile": {
+            "populated_rows": 606,
+            "empty_or_null_marker_rows": 0
+          }
+        },
+        {
+          "ordinal": 7,
+          "source_column": "SpanishProductName",
+          "sql_server_type": "nvarchar(50)",
+          "source_declares_nullable": false,
+          "canonical_property": "product_name_es",
+          "label": "Spanish product name",
+          "role": "dimension",
+          "definition": "Spanish product display name when populated with usable text.",
+          "exposure": "candidate_for_approval",
+          "profile": {
+            "populated_rows": 319,
+            "empty_or_null_marker_rows": 287,
+            "nul_placeholder_rows": 287
+          }
+        },
+        {
+          "ordinal": 8,
+          "source_column": "FrenchProductName",
+          "sql_server_type": "nvarchar(50)",
+          "source_declares_nullable": false,
+          "canonical_property": "product_name_fr",
+          "label": "French product name",
+          "role": "dimension",
+          "definition": "French product display name when populated with usable text.",
+          "exposure": "candidate_for_approval",
+          "profile": {
+            "populated_rows": 319,
+            "empty_or_null_marker_rows": 287,
+            "nul_placeholder_rows": 287
+          }
+        },
+        {
+          "ordinal": 9,
+          "source_column": "StandardCost",
+          "sql_server_type": "money",
+          "source_declares_nullable": true,
+          "canonical_property": "product_standard_cost",
+          "label": "Product standard cost",
+          "role": "attribute",
+          "definition": "Standard cost recorded on the product dimension row. A reference value, distinct from the cost recorded on each sales line.",
+          "exposure": "candidate_for_approval",
+          "profile": {
+            "populated_rows": 395,
+            "empty_or_null_marker_rows": 211,
+            "minimum": "0.8565",
+            "maximum": "2171.2942"
+          }
+        },
+        {
+          "ordinal": 10,
+          "source_column": "FinishedGoodsFlag",
+          "sql_server_type": "bit",
+          "source_declares_nullable": false,
+          "canonical_property": "is_finished_good",
+          "label": "Finished good",
+          "role": "dimension",
+          "definition": "Source flag indicating whether the item is a finished good.",
+          "exposure": "candidate_for_approval",
+          "profile": {
+            "populated_rows": 606,
+            "empty_or_null_marker_rows": 0,
+            "minimum": "0",
+            "maximum": "1",
+            "observed_codes": [
+              "0",
+              "1"
+            ]
+          }
+        },
+        {
+          "ordinal": 11,
+          "source_column": "Color",
+          "sql_server_type": "nvarchar(15)",
+          "source_declares_nullable": false,
+          "canonical_property": "product_color",
+          "label": "Product colour",
+          "role": "dimension",
+          "definition": "Colour recorded for the product, including source placeholders where applicable.",
+          "exposure": "candidate_for_approval",
+          "profile": {
+            "populated_rows": 606,
+            "empty_or_null_marker_rows": 0,
+            "observed_codes": [
+              "Black",
+              "Blue",
+              "Grey",
+              "Multi",
+              "NA",
+              "Red",
+              "Silver",
+              "Silver/Black",
+              "White",
+              "Yellow"
+            ]
+          }
+        },
+        {
+          "ordinal": 12,
+          "source_column": "SafetyStockLevel",
+          "sql_server_type": "smallint",
+          "source_declares_nullable": true,
+          "canonical_property": "safety_stock_units",
+          "label": "Safety stock threshold",
+          "role": "attribute",
+          "definition": "Reference safety stock quantity on the product row. It is a threshold and does not represent current inventory.",
+          "exposure": "candidate_for_approval",
+          "profile": {
+            "populated_rows": 606,
+            "empty_or_null_marker_rows": 0,
+            "minimum": "4",
+            "maximum": "1000"
+          }
+        },
+        {
+          "ordinal": 13,
+          "source_column": "ReorderPoint",
+          "sql_server_type": "smallint",
+          "source_declares_nullable": true,
+          "canonical_property": "reorder_point_units",
+          "label": "Reorder threshold",
+          "role": "attribute",
+          "definition": "Reference stock quantity that may be used as a reorder trigger subject to the business rule.",
+          "exposure": "candidate_for_approval",
+          "profile": {
+            "populated_rows": 606,
+            "empty_or_null_marker_rows": 0,
+            "minimum": "3",
+            "maximum": "750"
+          }
+        },
+        {
+          "ordinal": 14,
+          "source_column": "ListPrice",
+          "sql_server_type": "money",
+          "source_declares_nullable": true,
+          "canonical_property": "product_list_price",
+          "label": "List price",
+          "role": "attribute",
+          "definition": "Reference list price recorded on the product dimension row. It is not an observed sales price.",
+          "exposure": "candidate_for_approval",
+          "profile": {
+            "populated_rows": 395,
+            "empty_or_null_marker_rows": 211,
+            "minimum": "2.2900",
+            "maximum": "3578.2700"
+          }
+        },
+        {
+          "ordinal": 15,
+          "source_column": "Size",
+          "sql_server_type": "nvarchar(50)",
+          "source_declares_nullable": true,
+          "canonical_property": "product_size",
+          "label": "Product size",
+          "role": "dimension",
+          "definition": "Source size label, which can be numeric or text. Interpret with the size unit where present.",
+          "exposure": "candidate_for_approval",
+          "profile": {
+            "populated_rows": 299,
+            "empty_or_null_marker_rows": 307
+          }
+        },
+        {
+          "ordinal": 16,
+          "source_column": "SizeRange",
+          "sql_server_type": "nvarchar(50)",
+          "source_declares_nullable": true,
+          "canonical_property": "product_size_range",
+          "label": "Product size range",
+          "role": "dimension",
+          "definition": "Source grouping or range label for product size.",
+          "exposure": "candidate_for_approval",
+          "profile": {
+            "populated_rows": 606,
+            "empty_or_null_marker_rows": 0
+          }
+        },
+        {
+          "ordinal": 17,
+          "source_column": "Weight",
+          "sql_server_type": "float",
+          "source_declares_nullable": true,
+          "canonical_property": "product_weight",
+          "label": "Product weight",
+          "role": "attribute",
+          "definition": "Recorded product weight. Interpret with the weight unit code.",
+          "exposure": "candidate_for_approval",
+          "profile": {
+            "populated_rows": 282,
+            "empty_or_null_marker_rows": 324,
+            "minimum": "2.1200000000000001",
+            "maximum": "1050.0"
+          }
+        },
+        {
+          "ordinal": 18,
+          "source_column": "DaysToManufacture",
+          "sql_server_type": "int",
+          "source_declares_nullable": true,
+          "canonical_property": "days_to_manufacture",
+          "label": "Days to manufacture",
+          "role": "attribute",
+          "definition": "Reference manufacturing duration recorded for the product. It does not measure supplier lead time or an actual production run.",
+          "exposure": "candidate_for_approval",
+          "profile": {
+            "populated_rows": 606,
+            "empty_or_null_marker_rows": 0,
+            "minimum": "0",
+            "maximum": "4"
+          }
+        },
+        {
+          "ordinal": 19,
+          "source_column": "ProductLine",
+          "sql_server_type": "nchar(2)",
+          "source_declares_nullable": true,
+          "canonical_property": "product_line_code",
+          "label": "Product line code",
+          "role": "dimension",
+          "definition": "Compact source code for the product line. Use the source code until an approved mapping provides friendly labels.",
+          "exposure": "candidate_for_approval",
+          "profile": {
+            "populated_rows": 380,
+            "empty_or_null_marker_rows": 226,
+            "observed_codes": [
+              "M",
+              "R",
+              "S",
+              "T"
+            ]
+          }
+        },
+        {
+          "ordinal": 20,
+          "source_column": "DealerPrice",
+          "sql_server_type": "money",
+          "source_declares_nullable": true,
+          "canonical_property": "dealer_price",
+          "label": "Dealer price",
+          "role": "attribute",
+          "definition": "Reference dealer price on the product row. It is distinct from the price observed on a reseller sales line.",
+          "exposure": "candidate_for_approval",
+          "profile": {
+            "populated_rows": 395,
+            "empty_or_null_marker_rows": 211,
+            "minimum": "1.3740",
+            "maximum": "2146.9620"
+          }
+        },
+        {
+          "ordinal": 21,
+          "source_column": "Class",
+          "sql_server_type": "nchar(2)",
+          "source_declares_nullable": true,
+          "canonical_property": "product_class_code",
+          "label": "Product class code",
+          "role": "dimension",
+          "definition": "Compact source product class code. Its business labels require a codebook.",
+          "exposure": "candidate_for_approval",
+          "profile": {
+            "populated_rows": 330,
+            "empty_or_null_marker_rows": 276,
+            "observed_codes": [
+              "H",
+              "L",
+              "M"
+            ]
+          }
+        },
+        {
+          "ordinal": 22,
+          "source_column": "Style",
+          "sql_server_type": "nchar(2)",
+          "source_declares_nullable": true,
+          "canonical_property": "product_style_code",
+          "label": "Product style code",
+          "role": "dimension",
+          "definition": "Compact source product style code. Its business labels require a codebook.",
+          "exposure": "candidate_for_approval",
+          "profile": {
+            "populated_rows": 301,
+            "empty_or_null_marker_rows": 305,
+            "observed_codes": [
+              "M",
+              "U",
+              "W"
+            ]
+          }
+        },
+        {
+          "ordinal": 23,
+          "source_column": "ModelName",
+          "sql_server_type": "nvarchar(50)",
+          "source_declares_nullable": true,
+          "canonical_property": "product_model_name",
+          "label": "Product model",
+          "role": "dimension",
+          "definition": "Model family name recorded for the product. Multiple variants may share the name.",
+          "exposure": "candidate_for_approval",
+          "profile": {
+            "populated_rows": 397,
+            "empty_or_null_marker_rows": 209
+          }
+        },
+        {
+          "ordinal": 24,
+          "source_column": "LargePhoto",
+          "sql_server_type": "varbinary(max)",
+          "source_declares_nullable": true,
+          "canonical_property": "product_photo",
+          "label": "Product photo",
+          "role": "binary",
+          "definition": "Opaque product image payload. Keep in the source and exclude from model context and ordinary report exports.",
+          "exposure": "withheld",
+          "profile": {
+            "populated_rows": 606,
+            "empty_or_null_marker_rows": 0
+          }
+        },
+        {
+          "ordinal": 25,
+          "source_column": "EnglishDescription",
+          "sql_server_type": "nvarchar(400)",
+          "source_declares_nullable": true,
+          "canonical_property": "product_description_en",
+          "label": "English product description",
+          "role": "text",
+          "definition": "Free-text description of the product in English.",
+          "exposure": "candidate_for_approval",
+          "profile": {
+            "populated_rows": 396,
+            "empty_or_null_marker_rows": 210
+          }
+        },
+        {
+          "ordinal": 26,
+          "source_column": "FrenchDescription",
+          "sql_server_type": "nvarchar(400)",
+          "source_declares_nullable": true,
+          "canonical_property": "product_description_fr",
+          "label": "French product description",
+          "role": "text",
+          "definition": "Free-text description of the product in French.",
+          "exposure": "candidate_for_approval",
+          "profile": {
+            "populated_rows": 396,
+            "empty_or_null_marker_rows": 210
+          }
+        },
+        {
+          "ordinal": 27,
+          "source_column": "ChineseDescription",
+          "sql_server_type": "nvarchar(400)",
+          "source_declares_nullable": true,
+          "canonical_property": "product_description_zh",
+          "label": "Chinese product description",
+          "role": "text",
+          "definition": "Free-text description of the product in Chinese.",
+          "exposure": "candidate_for_approval",
+          "profile": {
+            "populated_rows": 396,
+            "empty_or_null_marker_rows": 210
+          }
+        },
+        {
+          "ordinal": 28,
+          "source_column": "ArabicDescription",
+          "sql_server_type": "nvarchar(400)",
+          "source_declares_nullable": true,
+          "canonical_property": "product_description_ar",
+          "label": "Arabic product description",
+          "role": "text",
+          "definition": "Free-text description of the product in Arabic.",
+          "exposure": "candidate_for_approval",
+          "profile": {
+            "populated_rows": 396,
+            "empty_or_null_marker_rows": 210
+          }
+        },
+        {
+          "ordinal": 29,
+          "source_column": "HebrewDescription",
+          "sql_server_type": "nvarchar(400)",
+          "source_declares_nullable": true,
+          "canonical_property": "product_description_he",
+          "label": "Hebrew product description",
+          "role": "text",
+          "definition": "Free-text description of the product in Hebrew.",
+          "exposure": "candidate_for_approval",
+          "profile": {
+            "populated_rows": 396,
+            "empty_or_null_marker_rows": 210
+          }
+        },
+        {
+          "ordinal": 30,
+          "source_column": "ThaiDescription",
+          "sql_server_type": "nvarchar(400)",
+          "source_declares_nullable": true,
+          "canonical_property": "product_description_th",
+          "label": "Thai product description",
+          "role": "text",
+          "definition": "Free-text description of the product in Thai.",
+          "exposure": "candidate_for_approval",
+          "profile": {
+            "populated_rows": 396,
+            "empty_or_null_marker_rows": 210
+          }
+        },
+        {
+          "ordinal": 31,
+          "source_column": "GermanDescription",
+          "sql_server_type": "nvarchar(400)",
+          "source_declares_nullable": true,
+          "canonical_property": "product_description_de",
+          "label": "German product description",
+          "role": "text",
+          "definition": "Free-text description of the product in German.",
+          "exposure": "candidate_for_approval",
+          "profile": {
+            "populated_rows": 396,
+            "empty_or_null_marker_rows": 210
+          }
+        },
+        {
+          "ordinal": 32,
+          "source_column": "JapaneseDescription",
+          "sql_server_type": "nvarchar(400)",
+          "source_declares_nullable": true,
+          "canonical_property": "product_description_ja",
+          "label": "Japanese product description",
+          "role": "text",
+          "definition": "Free-text description of the product in Japanese.",
+          "exposure": "candidate_for_approval",
+          "profile": {
+            "populated_rows": 396,
+            "empty_or_null_marker_rows": 210
+          }
+        },
+        {
+          "ordinal": 33,
+          "source_column": "TurkishDescription",
+          "sql_server_type": "nvarchar(400)",
+          "source_declares_nullable": true,
+          "canonical_property": "product_description_tr",
+          "label": "Turkish product description",
+          "role": "text",
+          "definition": "Free-text description of the product in Turkish.",
+          "exposure": "candidate_for_approval",
+          "profile": {
+            "populated_rows": 396,
+            "empty_or_null_marker_rows": 210
+          }
+        },
+        {
+          "ordinal": 34,
+          "source_column": "StartDate",
+          "sql_server_type": "datetime",
+          "source_declares_nullable": true,
+          "canonical_property": "product_effective_start",
+          "label": "Product record start",
+          "role": "attribute",
+          "definition": "Start timestamp of the product dimension record. It is a product record date, not a sales or stock observation date.",
+          "exposure": "candidate_for_approval",
+          "profile": {
+            "populated_rows": 606,
+            "empty_or_null_marker_rows": 0,
+            "minimum": "2003-07-01 00:00:00.000",
+            "maximum": "2013-07-01 00:00:00.000"
+          }
+        },
+        {
+          "ordinal": 35,
+          "source_column": "EndDate",
+          "sql_server_type": "datetime",
+          "source_declares_nullable": true,
+          "canonical_property": "product_effective_end",
+          "label": "Product record end",
+          "role": "attribute",
+          "definition": "End timestamp of the product dimension record when supplied.",
+          "exposure": "candidate_for_approval",
+          "profile": {
+            "populated_rows": 200,
+            "empty_or_null_marker_rows": 406,
+            "minimum": "2007-12-28 00:00:00.000",
+            "maximum": "2008-12-27 00:00:00.000"
+          }
+        },
+        {
+          "ordinal": 36,
+          "source_column": "Status",
+          "sql_server_type": "nvarchar(7)",
+          "source_declares_nullable": true,
+          "canonical_property": "product_record_status",
+          "label": "Product record status",
+          "role": "dimension",
+          "definition": "Source status label for the product dimension record. A current dimension record does not establish stock availability.",
+          "exposure": "candidate_for_approval",
+          "profile": {
+            "populated_rows": 406,
+            "empty_or_null_marker_rows": 200,
+            "observed_codes": [
+              "Current"
+            ]
+          }
+        }
+      ]
+    },
+    "DimDate": {
+      "file": "DimDate.csv",
+      "sha256": "1be7b27194b4b5dae6fb3d619d81c34c0757a748be6381e5d765c42c5db132f8",
+      "concept": "Date",
+      "physical_schema": "dbo",
+      "row_identity": [
+        "DateKey"
+      ],
+      "coverage": {
+        "date_column": "FullDateAlternateKey",
+        "from": "2005-01-01",
+        "to": "2014-12-31"
+      },
+      "profile": {
+        "rows": 3652,
+        "distinct_row_keys": 3652,
+        "duplicate_key_rows": 0,
+        "events": {},
+        "date_role_consistency": [
+          {
+            "key": "DateKey",
+            "date": "FullDateAlternateKey",
+            "mismatch_rows_with_date_present": 0
+          }
+        ]
+      },
+      "columns": [
+        {
+          "ordinal": 1,
+          "source_column": "DateKey",
+          "sql_server_type": "int",
+          "source_declares_nullable": false,
+          "canonical_property": "date_key",
+          "label": "Calendar date key",
+          "role": "key",
+          "definition": "Integer date dimension key, encoded as YYYYMMDD in this source.",
+          "exposure": "mapping_only",
+          "profile": {
+            "populated_rows": 3652,
+            "empty_or_null_marker_rows": 0,
+            "minimum": "20050101",
+            "maximum": "20141231"
+          }
+        },
+        {
+          "ordinal": 2,
+          "source_column": "FullDateAlternateKey",
+          "sql_server_type": "date",
+          "source_declares_nullable": false,
+          "canonical_property": "calendar_date",
+          "label": "Calendar date",
+          "role": "dimension",
+          "definition": "Full calendar date for the dimension row.",
+          "exposure": "candidate_for_approval",
+          "profile": {
+            "populated_rows": 3652,
+            "empty_or_null_marker_rows": 0,
+            "minimum": "2005-01-01",
+            "maximum": "2014-12-31"
+          }
+        },
+        {
+          "ordinal": 3,
+          "source_column": "DayNumberOfWeek",
+          "sql_server_type": "tinyint",
+          "source_declares_nullable": false,
+          "canonical_property": "day_of_week_number",
+          "label": "Day number within week",
+          "role": "dimension",
+          "definition": "Source weekday number. Use the recorded weekday name rather than assuming an ISO numbering convention.",
+          "exposure": "candidate_for_approval",
+          "profile": {
+            "populated_rows": 3652,
+            "empty_or_null_marker_rows": 0,
+            "minimum": "1",
+            "maximum": "7",
+            "observed_codes": [
+              "1",
+              "2",
+              "3",
+              "4",
+              "5",
+              "6",
+              "7"
+            ]
+          }
+        },
+        {
+          "ordinal": 4,
+          "source_column": "EnglishDayNameOfWeek",
+          "sql_server_type": "nvarchar(10)",
+          "source_declares_nullable": false,
+          "canonical_property": "weekday_en",
+          "label": "English weekday",
+          "role": "dimension",
+          "definition": "English weekday name.",
+          "exposure": "candidate_for_approval",
+          "profile": {
+            "populated_rows": 3652,
+            "empty_or_null_marker_rows": 0,
+            "observed_codes": [
+              "Friday",
+              "Monday",
+              "Saturday",
+              "Sunday",
+              "Thursday",
+              "Tuesday",
+              "Wednesday"
+            ]
+          }
+        },
+        {
+          "ordinal": 5,
+          "source_column": "SpanishDayNameOfWeek",
+          "sql_server_type": "nvarchar(10)",
+          "source_declares_nullable": false,
+          "canonical_property": "weekday_es",
+          "label": "Spanish weekday",
+          "role": "dimension",
+          "definition": "Spanish weekday name.",
+          "exposure": "candidate_for_approval",
+          "profile": {
+            "populated_rows": 3652,
+            "empty_or_null_marker_rows": 0
+          }
+        },
+        {
+          "ordinal": 6,
+          "source_column": "FrenchDayNameOfWeek",
+          "sql_server_type": "nvarchar(10)",
+          "source_declares_nullable": false,
+          "canonical_property": "weekday_fr",
+          "label": "French weekday",
+          "role": "dimension",
+          "definition": "French weekday name.",
+          "exposure": "candidate_for_approval",
+          "profile": {
+            "populated_rows": 3652,
+            "empty_or_null_marker_rows": 0
+          }
+        },
+        {
+          "ordinal": 7,
+          "source_column": "DayNumberOfMonth",
+          "sql_server_type": "tinyint",
+          "source_declares_nullable": false,
+          "canonical_property": "day_of_month",
+          "label": "Day of month",
+          "role": "dimension",
+          "definition": "Ordinal day inside the calendar month.",
+          "exposure": "candidate_for_approval",
+          "profile": {
+            "populated_rows": 3652,
+            "empty_or_null_marker_rows": 0,
+            "minimum": "1",
+            "maximum": "31"
+          }
+        },
+        {
+          "ordinal": 8,
+          "source_column": "DayNumberOfYear",
+          "sql_server_type": "smallint",
+          "source_declares_nullable": false,
+          "canonical_property": "day_of_year",
+          "label": "Day of year",
+          "role": "dimension",
+          "definition": "Ordinal day inside the calendar year.",
+          "exposure": "candidate_for_approval",
+          "profile": {
+            "populated_rows": 3652,
+            "empty_or_null_marker_rows": 0,
+            "minimum": "1",
+            "maximum": "366"
+          }
+        },
+        {
+          "ordinal": 9,
+          "source_column": "WeekNumberOfYear",
+          "sql_server_type": "tinyint",
+          "source_declares_nullable": false,
+          "canonical_property": "week_of_year",
+          "label": "Week of year",
+          "role": "dimension",
+          "definition": "Week number according to the source calendar. The week convention must be confirmed before mapping another source.",
+          "exposure": "candidate_for_approval",
+          "profile": {
+            "populated_rows": 3652,
+            "empty_or_null_marker_rows": 0,
+            "minimum": "1",
+            "maximum": "53"
+          }
+        },
+        {
+          "ordinal": 10,
+          "source_column": "EnglishMonthName",
+          "sql_server_type": "nvarchar(10)",
+          "source_declares_nullable": false,
+          "canonical_property": "month_name_en",
+          "label": "English month name",
+          "role": "dimension",
+          "definition": "English calendar month name. Include year for a chronological month-by-month report.",
+          "exposure": "candidate_for_approval",
+          "profile": {
+            "populated_rows": 3652,
+            "empty_or_null_marker_rows": 0
+          }
+        },
+        {
+          "ordinal": 11,
+          "source_column": "SpanishMonthName",
+          "sql_server_type": "nvarchar(10)",
+          "source_declares_nullable": false,
+          "canonical_property": "month_name_es",
+          "label": "Spanish month name",
+          "role": "dimension",
+          "definition": "Spanish calendar month name.",
+          "exposure": "candidate_for_approval",
+          "profile": {
+            "populated_rows": 3652,
+            "empty_or_null_marker_rows": 0
+          }
+        },
+        {
+          "ordinal": 12,
+          "source_column": "FrenchMonthName",
+          "sql_server_type": "nvarchar(10)",
+          "source_declares_nullable": false,
+          "canonical_property": "month_name_fr",
+          "label": "French month name",
+          "role": "dimension",
+          "definition": "French calendar month name.",
+          "exposure": "candidate_for_approval",
+          "profile": {
+            "populated_rows": 3652,
+            "empty_or_null_marker_rows": 0
+          }
+        },
+        {
+          "ordinal": 13,
+          "source_column": "MonthNumberOfYear",
+          "sql_server_type": "tinyint",
+          "source_declares_nullable": false,
+          "canonical_property": "calendar_month_number",
+          "label": "Calendar month number",
+          "role": "dimension",
+          "definition": "Calendar month from 1 to 12. Pair it with CalendarYear to distinguish different years.",
+          "exposure": "candidate_for_approval",
+          "profile": {
+            "populated_rows": 3652,
+            "empty_or_null_marker_rows": 0,
+            "minimum": "1",
+            "maximum": "12",
+            "observed_codes": [
+              "1",
+              "10",
+              "11",
+              "12",
+              "2",
+              "3",
+              "4",
+              "5",
+              "6",
+              "7",
+              "8",
+              "9"
+            ]
+          }
+        },
+        {
+          "ordinal": 14,
+          "source_column": "CalendarQuarter",
+          "sql_server_type": "tinyint",
+          "source_declares_nullable": false,
+          "canonical_property": "calendar_quarter",
+          "label": "Calendar quarter",
+          "role": "dimension",
+          "definition": "Calendar quarter of the date. Pair it with CalendarYear for reports across years.",
+          "exposure": "candidate_for_approval",
+          "profile": {
+            "populated_rows": 3652,
+            "empty_or_null_marker_rows": 0,
+            "minimum": "1",
+            "maximum": "4",
+            "observed_codes": [
+              "1",
+              "2",
+              "3",
+              "4"
+            ]
+          }
+        },
+        {
+          "ordinal": 15,
+          "source_column": "CalendarYear",
+          "sql_server_type": "smallint",
+          "source_declares_nullable": false,
+          "canonical_property": "calendar_year",
+          "label": "Calendar year",
+          "role": "dimension",
+          "definition": "Calendar year containing the date.",
+          "exposure": "candidate_for_approval",
+          "profile": {
+            "populated_rows": 3652,
+            "empty_or_null_marker_rows": 0,
+            "minimum": "2005",
+            "maximum": "2014",
+            "observed_codes": [
+              "2005",
+              "2006",
+              "2007",
+              "2008",
+              "2009",
+              "2010",
+              "2011",
+              "2012",
+              "2013",
+              "2014"
+            ]
+          }
+        },
+        {
+          "ordinal": 16,
+          "source_column": "CalendarSemester",
+          "sql_server_type": "tinyint",
+          "source_declares_nullable": false,
+          "canonical_property": "calendar_half_year",
+          "label": "Calendar half-year",
+          "role": "dimension",
+          "definition": "First or second half of the calendar year, as recorded by the source.",
+          "exposure": "candidate_for_approval",
+          "profile": {
+            "populated_rows": 3652,
+            "empty_or_null_marker_rows": 0,
+            "minimum": "1",
+            "maximum": "2"
+          }
+        },
+        {
+          "ordinal": 17,
+          "source_column": "FiscalQuarter",
+          "sql_server_type": "tinyint",
+          "source_declares_nullable": false,
+          "canonical_property": "fiscal_quarter",
+          "label": "Fiscal quarter",
+          "role": "dimension",
+          "definition": "Quarter assigned by the supplied AdventureWorks fiscal calendar.",
+          "exposure": "candidate_for_approval",
+          "profile": {
+            "populated_rows": 3652,
+            "empty_or_null_marker_rows": 0,
+            "minimum": "1",
+            "maximum": "4",
+            "observed_codes": [
+              "1",
+              "2",
+              "3",
+              "4"
+            ]
+          }
+        },
+        {
+          "ordinal": 18,
+          "source_column": "FiscalYear",
+          "sql_server_type": "smallint",
+          "source_declares_nullable": false,
+          "canonical_property": "fiscal_year",
+          "label": "Fiscal year",
+          "role": "dimension",
+          "definition": "Year assigned by the supplied AdventureWorks fiscal calendar. Use the source calendar mapping.",
+          "exposure": "candidate_for_approval",
+          "profile": {
+            "populated_rows": 3652,
+            "empty_or_null_marker_rows": 0,
+            "minimum": "2005",
+            "maximum": "2014",
+            "observed_codes": [
+              "2005",
+              "2006",
+              "2007",
+              "2008",
+              "2009",
+              "2010",
+              "2011",
+              "2012",
+              "2013",
+              "2014"
+            ]
+          }
+        },
+        {
+          "ordinal": 19,
+          "source_column": "FiscalSemester",
+          "sql_server_type": "tinyint",
+          "source_declares_nullable": false,
+          "canonical_property": "fiscal_half_year",
+          "label": "Fiscal half-year",
+          "role": "dimension",
+          "definition": "Half-year assigned by the supplied AdventureWorks fiscal calendar.",
+          "exposure": "candidate_for_approval",
+          "profile": {
+            "populated_rows": 3652,
+            "empty_or_null_marker_rows": 0,
+            "minimum": "1",
+            "maximum": "2"
+          }
+        }
+      ]
+    },
+    "FactInternetSales": {
+      "file": "FactInternetSales.csv",
+      "sha256": "0f87171a41f56a40d7f5f6261286e3dde83c88178fff5d55a36636e6150ed3be",
+      "concept": "SalesOrderLine",
+      "physical_schema": "dbo",
+      "row_identity": [
+        "SalesOrderNumber",
+        "SalesOrderLineNumber"
+      ],
+      "coverage": {
+        "date_column": "OrderDateKey",
+        "from": "2010-12-29",
+        "to": "2014-01-28"
+      },
+      "profile": {
+        "rows": 60398,
+        "distinct_row_keys": 60398,
+        "duplicate_key_rows": 0,
+        "events": {
+          "sales_amount_reconciliation_rows": 60398
+        },
+        "date_role_consistency": [
+          {
+            "key": "OrderDateKey",
+            "date": "OrderDate",
+            "mismatch_rows_with_date_present": 0
+          },
+          {
+            "key": "DueDateKey",
+            "date": "DueDate",
+            "mismatch_rows_with_date_present": 0
+          },
+          {
+            "key": "ShipDateKey",
+            "date": "ShipDate",
+            "mismatch_rows_with_date_present": 0
+          }
+        ]
+      },
+      "columns": [
+        {
+          "ordinal": 1,
+          "source_column": "ProductKey",
+          "sql_server_type": "int",
+          "source_declares_nullable": false,
+          "canonical_property": "product_key",
+          "label": "Warehouse product record key",
+          "role": "join_key",
+          "definition": "Product dimension key for this sales order line.",
+          "exposure": "mapping_only",
+          "profile": {
+            "populated_rows": 60398,
+            "empty_or_null_marker_rows": 0,
+            "minimum": "214",
+            "maximum": "606"
+          }
+        },
+        {
+          "ordinal": 2,
+          "source_column": "OrderDateKey",
+          "sql_server_type": "int",
+          "source_declares_nullable": false,
+          "canonical_property": "order_date_key",
+          "label": "Order date key",
+          "role": "join_key",
+          "definition": "Date dimension key for the order event. Use this date for the default sales time axis.",
+          "exposure": "mapping_only",
+          "profile": {
+            "populated_rows": 60398,
+            "empty_or_null_marker_rows": 0,
+            "minimum": "20101229",
+            "maximum": "20140128"
+          }
+        },
+        {
+          "ordinal": 3,
+          "source_column": "DueDateKey",
+          "sql_server_type": "int",
+          "source_declares_nullable": false,
+          "canonical_property": "due_date_key",
+          "label": "Due date key",
+          "role": "join_key",
+          "definition": "Date dimension key for the recorded due date. Keep this role separate from order and ship dates.",
+          "exposure": "mapping_only",
+          "profile": {
+            "populated_rows": 60398,
+            "empty_or_null_marker_rows": 0,
+            "minimum": "20110110",
+            "maximum": "20140209"
+          }
+        },
+        {
+          "ordinal": 4,
+          "source_column": "ShipDateKey",
+          "sql_server_type": "int",
+          "source_declares_nullable": false,
+          "canonical_property": "ship_date_key",
+          "label": "Ship date key",
+          "role": "join_key",
+          "definition": "Date dimension key for the recorded shipment event. Shipment does not establish delivery.",
+          "exposure": "mapping_only",
+          "profile": {
+            "populated_rows": 60398,
+            "empty_or_null_marker_rows": 0,
+            "minimum": "20110105",
+            "maximum": "20140204"
+          }
+        },
+        {
+          "ordinal": 5,
+          "source_column": "CustomerKey",
+          "sql_server_type": "int",
+          "source_declares_nullable": false,
+          "canonical_property": "customer_key",
+          "label": "Internet customer key",
+          "role": "external_key",
+          "definition": "Buyer dimension key on an internet sales line. The customer lookup is outside the five-file seed.",
+          "exposure": "mapping_only",
+          "profile": {
+            "populated_rows": 60398,
+            "empty_or_null_marker_rows": 0,
+            "minimum": "11000",
+            "maximum": "29483"
+          }
+        },
+        {
+          "ordinal": 6,
+          "source_column": "PromotionKey",
+          "sql_server_type": "int",
+          "source_declares_nullable": false,
+          "canonical_property": "promotion_key",
+          "label": "Promotion key",
+          "role": "external_key",
+          "definition": "Reference to the recorded promotion. Promotion names and definitions require the promotion dimension.",
+          "exposure": "mapping_only",
+          "profile": {
+            "populated_rows": 60398,
+            "empty_or_null_marker_rows": 0,
+            "minimum": "1",
+            "maximum": "14"
+          }
+        },
+        {
+          "ordinal": 7,
+          "source_column": "CurrencyKey",
+          "sql_server_type": "int",
+          "source_declares_nullable": false,
+          "canonical_property": "currency_key",
+          "label": "Currency key",
+          "role": "external_key",
+          "definition": "Currency dimension reference. Confirm the meaning of monetary amounts and the reporting currency before combining totals across keys.",
+          "exposure": "mapping_only",
+          "profile": {
+            "populated_rows": 60398,
+            "empty_or_null_marker_rows": 0,
+            "minimum": "6",
+            "maximum": "100",
+            "observed_codes": [
+              "100",
+              "19",
+              "29",
+              "39",
+              "6",
+              "98"
+            ]
+          }
+        },
+        {
+          "ordinal": 8,
+          "source_column": "SalesTerritoryKey",
+          "sql_server_type": "int",
+          "source_declares_nullable": false,
+          "canonical_property": "sales_territory_key",
+          "label": "Sales territory key",
+          "role": "external_key",
+          "definition": "Territory assigned to the sales line. Territory names and hierarchies require the territory lookup.",
+          "exposure": "mapping_only",
+          "profile": {
+            "populated_rows": 60398,
+            "empty_or_null_marker_rows": 0,
+            "minimum": "1",
+            "maximum": "10"
+          }
+        },
+        {
+          "ordinal": 9,
+          "source_column": "SalesOrderNumber",
+          "sql_server_type": "nvarchar(20)",
+          "source_declares_nullable": false,
+          "canonical_property": "sales_order_number",
+          "label": "Sales order number",
+          "role": "identifier",
+          "definition": "Source order number repeated across lines. Distinct order counts use source channel and order number together.",
+          "exposure": "candidate_for_approval",
+          "profile": {
+            "populated_rows": 60398,
+            "empty_or_null_marker_rows": 0
+          }
+        },
+        {
+          "ordinal": 10,
+          "source_column": "SalesOrderLineNumber",
+          "sql_server_type": "tinyint",
+          "source_declares_nullable": false,
+          "canonical_property": "sales_order_line_number",
+          "label": "Sales order line number",
+          "role": "identifier",
+          "definition": "Line number within the source order. The combined sales view uses channel, order number, and line number as the line identity.",
+          "exposure": "candidate_for_approval",
+          "profile": {
+            "populated_rows": 60398,
+            "empty_or_null_marker_rows": 0,
+            "minimum": "1",
+            "maximum": "8"
+          }
+        },
+        {
+          "ordinal": 11,
+          "source_column": "RevisionNumber",
+          "sql_server_type": "tinyint",
+          "source_declares_nullable": false,
+          "canonical_property": "revision_number",
+          "label": "Sales line revision number",
+          "role": "technical",
+          "definition": "Source revision marker recorded on the sales line. Do not interpret it as a transaction count.",
+          "exposure": "mapping_only",
+          "profile": {
+            "populated_rows": 60398,
+            "empty_or_null_marker_rows": 0,
+            "minimum": "1",
+            "maximum": "1"
+          }
+        },
+        {
+          "ordinal": 12,
+          "source_column": "OrderQuantity",
+          "sql_server_type": "smallint",
+          "source_declares_nullable": false,
+          "canonical_property": "units_ordered",
+          "label": "Units ordered",
+          "role": "measure",
+          "definition": "Quantity ordered on this sales line. The sum across distinct lines measures observed ordered units, not necessarily delivered units.",
+          "exposure": "candidate_for_approval",
+          "profile": {
+            "populated_rows": 60398,
+            "empty_or_null_marker_rows": 0,
+            "minimum": "1",
+            "maximum": "1"
+          }
+        },
+        {
+          "ordinal": 13,
+          "source_column": "UnitPrice",
+          "sql_server_type": "money",
+          "source_declares_nullable": false,
+          "canonical_property": "sales_unit_price",
+          "label": "Sales unit price",
+          "role": "attribute",
+          "definition": "Unit price recorded on the sales line before applying the separately recorded discount. Prices are not additive.",
+          "exposure": "candidate_for_approval",
+          "profile": {
+            "populated_rows": 60398,
+            "empty_or_null_marker_rows": 0,
+            "minimum": "2.2900",
+            "maximum": "3578.2700"
+          }
+        },
+        {
+          "ordinal": 14,
+          "source_column": "ExtendedAmount",
+          "sql_server_type": "money",
+          "source_declares_nullable": false,
+          "canonical_property": "extended_line_amount",
+          "label": "Extended line amount",
+          "role": "measure",
+          "definition": "Source extended amount for the sales line before the separately recorded line discount. Reconcile the formula for a new source.",
+          "exposure": "candidate_for_approval",
+          "profile": {
+            "populated_rows": 60398,
+            "empty_or_null_marker_rows": 0,
+            "minimum": "2.2900",
+            "maximum": "3578.2700"
+          }
+        },
+        {
+          "ordinal": 15,
+          "source_column": "UnitPriceDiscountPct",
+          "sql_server_type": "float",
+          "source_declares_nullable": false,
+          "canonical_property": "unit_price_discount_fraction",
+          "label": "Unit price discount fraction",
+          "role": "attribute",
+          "definition": "Discount fraction recorded against the unit price. A stored value of 0.10 represents 10 percent. Do not sum line percentages.",
+          "exposure": "candidate_for_approval",
+          "profile": {
+            "populated_rows": 60398,
+            "empty_or_null_marker_rows": 0,
+            "minimum": "0.0",
+            "maximum": "0.0"
+          }
+        },
+        {
+          "ordinal": 16,
+          "source_column": "DiscountAmount",
+          "sql_server_type": "float",
+          "source_declares_nullable": false,
+          "canonical_property": "line_discount_amount",
+          "label": "Line discount amount",
+          "role": "measure",
+          "definition": "Discount amount recorded for the sales line.",
+          "exposure": "candidate_for_approval",
+          "profile": {
+            "populated_rows": 60398,
+            "empty_or_null_marker_rows": 0,
+            "minimum": "0.0",
+            "maximum": "0.0"
+          }
+        },
+        {
+          "ordinal": 17,
+          "source_column": "ProductStandardCost",
+          "sql_server_type": "money",
+          "source_declares_nullable": false,
+          "canonical_property": "line_product_standard_cost",
+          "label": "Standard cost per unit on the line",
+          "role": "attribute",
+          "definition": "Standard product cost recorded on the sales line. Distinct from total line cost or the latest product dimension reference cost.",
+          "exposure": "candidate_for_approval",
+          "profile": {
+            "populated_rows": 60398,
+            "empty_or_null_marker_rows": 0,
+            "minimum": "0.8565",
+            "maximum": "2171.2942"
+          }
+        },
+        {
+          "ordinal": 18,
+          "source_column": "TotalProductCost",
+          "sql_server_type": "money",
+          "source_declares_nullable": false,
+          "canonical_property": "line_total_product_cost",
+          "label": "Total product cost for the line",
+          "role": "measure",
+          "definition": "Total product cost recorded for the sales line. This alone does not include all business expenses.",
+          "exposure": "candidate_for_approval",
+          "profile": {
+            "populated_rows": 60398,
+            "empty_or_null_marker_rows": 0,
+            "minimum": "0.8565",
+            "maximum": "2171.2942"
+          }
+        },
+        {
+          "ordinal": 19,
+          "source_column": "SalesAmount",
+          "sql_server_type": "money",
+          "source_declares_nullable": false,
+          "canonical_property": "line_sales_amount",
+          "label": "Sales amount for the line",
+          "role": "measure",
+          "definition": "Reported sales amount recorded for this sales line. Tax and freight are supplied in separate fields.",
+          "exposure": "candidate_for_approval",
+          "profile": {
+            "populated_rows": 60398,
+            "empty_or_null_marker_rows": 0,
+            "minimum": "2.2900",
+            "maximum": "3578.2700"
+          }
+        },
+        {
+          "ordinal": 20,
+          "source_column": "TaxAmt",
+          "sql_server_type": "money",
+          "source_declares_nullable": false,
+          "canonical_property": "line_tax_amount",
+          "label": "Line tax amount",
+          "role": "measure",
+          "definition": "Tax amount recorded for the sales line. Keep tax treatment explicit when defining revenue.",
+          "exposure": "candidate_for_approval",
+          "profile": {
+            "populated_rows": 60398,
+            "empty_or_null_marker_rows": 0,
+            "minimum": "0.1832",
+            "maximum": "286.2616"
+          }
+        },
+        {
+          "ordinal": 21,
+          "source_column": "Freight",
+          "sql_server_type": "money",
+          "source_declares_nullable": false,
+          "canonical_property": "line_freight_amount",
+          "label": "Line freight amount",
+          "role": "measure",
+          "definition": "Freight amount recorded for the sales line. The field alone does not establish the actual carrier expense.",
+          "exposure": "candidate_for_approval",
+          "profile": {
+            "populated_rows": 60398,
+            "empty_or_null_marker_rows": 0,
+            "minimum": "0.0573",
+            "maximum": "89.4568"
+          }
+        },
+        {
+          "ordinal": 22,
+          "source_column": "CarrierTrackingNumber",
+          "sql_server_type": "nvarchar(25)",
+          "source_declares_nullable": true,
+          "canonical_property": "carrier_tracking_reference",
+          "label": "Carrier tracking reference",
+          "role": "detail",
+          "definition": "Tracking identifier recorded on the order line. It may be shared by lines in a shipment and is excluded from ordinary exports by default.",
+          "exposure": "withheld",
+          "profile": {
+            "populated_rows": 0,
+            "empty_or_null_marker_rows": 60398
+          }
+        },
+        {
+          "ordinal": 23,
+          "source_column": "CustomerPONumber",
+          "sql_server_type": "nvarchar(25)",
+          "source_declares_nullable": true,
+          "canonical_property": "customer_purchase_order_reference",
+          "label": "Customer purchase order reference",
+          "role": "detail",
+          "definition": "External purchase order reference supplied by the customer, where present. It is not a procurement fact table.",
+          "exposure": "withheld",
+          "profile": {
+            "populated_rows": 0,
+            "empty_or_null_marker_rows": 60398
+          }
+        },
+        {
+          "ordinal": 24,
+          "source_column": "OrderDate",
+          "sql_server_type": "datetime",
+          "source_declares_nullable": true,
+          "canonical_property": "order_timestamp",
+          "label": "Order timestamp",
+          "role": "attribute",
+          "definition": "Physical order date or timestamp on the row. Reconcile with OrderDateKey and use one canonical date role for reporting.",
+          "exposure": "candidate_for_approval",
+          "profile": {
+            "populated_rows": 60398,
+            "empty_or_null_marker_rows": 0,
+            "minimum": "2010-12-29 00:00:00.000",
+            "maximum": "2014-01-28 00:00:00.000"
+          }
+        },
+        {
+          "ordinal": 25,
+          "source_column": "DueDate",
+          "sql_server_type": "datetime",
+          "source_declares_nullable": true,
+          "canonical_property": "due_timestamp",
+          "label": "Due timestamp",
+          "role": "attribute",
+          "definition": "Physical due date or timestamp. Reconcile with DueDateKey.",
+          "exposure": "candidate_for_approval",
+          "profile": {
+            "populated_rows": 60398,
+            "empty_or_null_marker_rows": 0,
+            "minimum": "2011-01-10 00:00:00.000",
+            "maximum": "2014-02-09 00:00:00.000"
+          }
+        },
+        {
+          "ordinal": 26,
+          "source_column": "ShipDate",
+          "sql_server_type": "datetime",
+          "source_declares_nullable": true,
+          "canonical_property": "ship_timestamp",
+          "label": "Shipment timestamp",
+          "role": "attribute",
+          "definition": "Physical shipment date or timestamp. Reconcile with ShipDateKey. It is not proof of delivery.",
+          "exposure": "candidate_for_approval",
+          "profile": {
+            "populated_rows": 60398,
+            "empty_or_null_marker_rows": 0,
+            "minimum": "2011-01-05 00:00:00.000",
+            "maximum": "2014-02-04 00:00:00.000"
+          }
+        }
+      ],
+      "channel": "Internet"
+    },
+    "FactResellerSales": {
+      "file": "FactResellerSales.csv",
+      "sha256": "d682b163017d95a7c3a7e026ecfd909a09f21b4c43750a844a5ce3dea4d1e274",
+      "concept": "SalesOrderLine",
+      "physical_schema": "dbo",
+      "row_identity": [
+        "SalesOrderNumber",
+        "SalesOrderLineNumber"
+      ],
+      "coverage": {
+        "date_column": "OrderDateKey",
+        "from": "2010-12-29",
+        "to": "2013-11-29"
+      },
+      "profile": {
+        "rows": 60855,
+        "distinct_row_keys": 60855,
+        "duplicate_key_rows": 0,
+        "events": {
+          "sales_amount_reconciliation_rows": 60855
+        },
+        "date_role_consistency": [
+          {
+            "key": "OrderDateKey",
+            "date": "OrderDate",
+            "mismatch_rows_with_date_present": 0
+          },
+          {
+            "key": "DueDateKey",
+            "date": "DueDate",
+            "mismatch_rows_with_date_present": 0
+          },
+          {
+            "key": "ShipDateKey",
+            "date": "ShipDate",
+            "mismatch_rows_with_date_present": 0
+          }
+        ]
+      },
+      "columns": [
+        {
+          "ordinal": 1,
+          "source_column": "ProductKey",
+          "sql_server_type": "int",
+          "source_declares_nullable": false,
+          "canonical_property": "product_key",
+          "label": "Warehouse product record key",
+          "role": "join_key",
+          "definition": "Product dimension key for this sales order line.",
+          "exposure": "mapping_only",
+          "profile": {
+            "populated_rows": 60855,
+            "empty_or_null_marker_rows": 0,
+            "minimum": "212",
+            "maximum": "606"
+          }
+        },
+        {
+          "ordinal": 2,
+          "source_column": "OrderDateKey",
+          "sql_server_type": "int",
+          "source_declares_nullable": false,
+          "canonical_property": "order_date_key",
+          "label": "Order date key",
+          "role": "join_key",
+          "definition": "Date dimension key for the order event. Use this date for the default sales time axis.",
+          "exposure": "mapping_only",
+          "profile": {
+            "populated_rows": 60855,
+            "empty_or_null_marker_rows": 0,
+            "minimum": "20101229",
+            "maximum": "20131129"
+          }
+        },
+        {
+          "ordinal": 3,
+          "source_column": "DueDateKey",
+          "sql_server_type": "int",
+          "source_declares_nullable": false,
+          "canonical_property": "due_date_key",
+          "label": "Due date key",
+          "role": "join_key",
+          "definition": "Date dimension key for the recorded due date. Keep this role separate from order and ship dates.",
+          "exposure": "mapping_only",
+          "profile": {
+            "populated_rows": 60855,
+            "empty_or_null_marker_rows": 0,
+            "minimum": "20110110",
+            "maximum": "20131211"
+          }
+        },
+        {
+          "ordinal": 4,
+          "source_column": "ShipDateKey",
+          "sql_server_type": "int",
+          "source_declares_nullable": false,
+          "canonical_property": "ship_date_key",
+          "label": "Ship date key",
+          "role": "join_key",
+          "definition": "Date dimension key for the recorded shipment event. Shipment does not establish delivery.",
+          "exposure": "mapping_only",
+          "profile": {
+            "populated_rows": 60855,
+            "empty_or_null_marker_rows": 0,
+            "minimum": "20110105",
+            "maximum": "20131206"
+          }
+        },
+        {
+          "ordinal": 5,
+          "source_column": "ResellerKey",
+          "sql_server_type": "int",
+          "source_declares_nullable": false,
+          "canonical_property": "reseller_key",
+          "label": "Reseller key",
+          "role": "external_key",
+          "definition": "Reseller dimension key on a reseller sales line. The reseller lookup is outside the five-file seed.",
+          "exposure": "mapping_only",
+          "profile": {
+            "populated_rows": 60855,
+            "empty_or_null_marker_rows": 0,
+            "minimum": "1",
+            "maximum": "701"
+          }
+        },
+        {
+          "ordinal": 6,
+          "source_column": "EmployeeKey",
+          "sql_server_type": "int",
+          "source_declares_nullable": false,
+          "canonical_property": "employee_key",
+          "label": "Sales employee key",
+          "role": "external_key",
+          "definition": "Employee dimension key on a reseller sales line. The employee lookup is outside the five-file seed.",
+          "exposure": "mapping_only",
+          "profile": {
+            "populated_rows": 60855,
+            "empty_or_null_marker_rows": 0,
+            "minimum": "272",
+            "maximum": "296"
+          }
+        },
+        {
+          "ordinal": 7,
+          "source_column": "PromotionKey",
+          "sql_server_type": "int",
+          "source_declares_nullable": false,
+          "canonical_property": "promotion_key",
+          "label": "Promotion key",
+          "role": "external_key",
+          "definition": "Reference to the recorded promotion. Promotion names and definitions require the promotion dimension.",
+          "exposure": "mapping_only",
+          "profile": {
+            "populated_rows": 60855,
+            "empty_or_null_marker_rows": 0,
+            "minimum": "1",
+            "maximum": "16"
+          }
+        },
+        {
+          "ordinal": 8,
+          "source_column": "CurrencyKey",
+          "sql_server_type": "int",
+          "source_declares_nullable": false,
+          "canonical_property": "currency_key",
+          "label": "Currency key",
+          "role": "external_key",
+          "definition": "Currency dimension reference. Confirm the meaning of monetary amounts and the reporting currency before combining totals across keys.",
+          "exposure": "mapping_only",
+          "profile": {
+            "populated_rows": 60855,
+            "empty_or_null_marker_rows": 0,
+            "minimum": "6",
+            "maximum": "100",
+            "observed_codes": [
+              "100",
+              "19",
+              "36",
+              "6",
+              "98"
+            ]
+          }
+        },
+        {
+          "ordinal": 9,
+          "source_column": "SalesTerritoryKey",
+          "sql_server_type": "int",
+          "source_declares_nullable": false,
+          "canonical_property": "sales_territory_key",
+          "label": "Sales territory key",
+          "role": "external_key",
+          "definition": "Territory assigned to the sales line. Territory names and hierarchies require the territory lookup.",
+          "exposure": "mapping_only",
+          "profile": {
+            "populated_rows": 60855,
+            "empty_or_null_marker_rows": 0,
+            "minimum": "1",
+            "maximum": "10"
+          }
+        },
+        {
+          "ordinal": 10,
+          "source_column": "SalesOrderNumber",
+          "sql_server_type": "nvarchar(20)",
+          "source_declares_nullable": false,
+          "canonical_property": "sales_order_number",
+          "label": "Sales order number",
+          "role": "identifier",
+          "definition": "Source order number repeated across lines. Distinct order counts use source channel and order number together.",
+          "exposure": "candidate_for_approval",
+          "profile": {
+            "populated_rows": 60855,
+            "empty_or_null_marker_rows": 0
+          }
+        },
+        {
+          "ordinal": 11,
+          "source_column": "SalesOrderLineNumber",
+          "sql_server_type": "tinyint",
+          "source_declares_nullable": false,
+          "canonical_property": "sales_order_line_number",
+          "label": "Sales order line number",
+          "role": "identifier",
+          "definition": "Line number within the source order. The combined sales view uses channel, order number, and line number as the line identity.",
+          "exposure": "candidate_for_approval",
+          "profile": {
+            "populated_rows": 60855,
+            "empty_or_null_marker_rows": 0,
+            "minimum": "1",
+            "maximum": "72"
+          }
+        },
+        {
+          "ordinal": 12,
+          "source_column": "RevisionNumber",
+          "sql_server_type": "tinyint",
+          "source_declares_nullable": true,
+          "canonical_property": "revision_number",
+          "label": "Sales line revision number",
+          "role": "technical",
+          "definition": "Source revision marker recorded on the sales line. Do not interpret it as a transaction count.",
+          "exposure": "mapping_only",
+          "profile": {
+            "populated_rows": 60855,
+            "empty_or_null_marker_rows": 0,
+            "minimum": "1",
+            "maximum": "2"
+          }
+        },
+        {
+          "ordinal": 13,
+          "source_column": "OrderQuantity",
+          "sql_server_type": "smallint",
+          "source_declares_nullable": true,
+          "canonical_property": "units_ordered",
+          "label": "Units ordered",
+          "role": "measure",
+          "definition": "Quantity ordered on this sales line. The sum across distinct lines measures observed ordered units, not necessarily delivered units.",
+          "exposure": "candidate_for_approval",
+          "profile": {
+            "populated_rows": 60855,
+            "empty_or_null_marker_rows": 0,
+            "minimum": "1",
+            "maximum": "44"
+          }
+        },
+        {
+          "ordinal": 14,
+          "source_column": "UnitPrice",
+          "sql_server_type": "money",
+          "source_declares_nullable": true,
+          "canonical_property": "sales_unit_price",
+          "label": "Sales unit price",
+          "role": "attribute",
+          "definition": "Unit price recorded on the sales line before applying the separately recorded discount. Prices are not additive.",
+          "exposure": "candidate_for_approval",
+          "profile": {
+            "populated_rows": 60855,
+            "empty_or_null_marker_rows": 0,
+            "minimum": "1.3282",
+            "maximum": "2146.9620"
+          }
+        },
+        {
+          "ordinal": 15,
+          "source_column": "ExtendedAmount",
+          "sql_server_type": "money",
+          "source_declares_nullable": true,
+          "canonical_property": "extended_line_amount",
+          "label": "Extended line amount",
+          "role": "measure",
+          "definition": "Source extended amount for the sales line before the separately recorded line discount. Reconcile the formula for a new source.",
+          "exposure": "candidate_for_approval",
+          "profile": {
+            "populated_rows": 60855,
+            "empty_or_null_marker_rows": 0,
+            "minimum": "1.3740",
+            "maximum": "30992.9100"
+          }
+        },
+        {
+          "ordinal": 16,
+          "source_column": "UnitPriceDiscountPct",
+          "sql_server_type": "float",
+          "source_declares_nullable": true,
+          "canonical_property": "unit_price_discount_fraction",
+          "label": "Unit price discount fraction",
+          "role": "attribute",
+          "definition": "Discount fraction recorded against the unit price. A stored value of 0.10 represents 10 percent. Do not sum line percentages.",
+          "exposure": "candidate_for_approval",
+          "profile": {
+            "populated_rows": 60855,
+            "empty_or_null_marker_rows": 0,
+            "minimum": "0.0",
+            "maximum": "0.40000000000000002"
+          }
+        },
+        {
+          "ordinal": 17,
+          "source_column": "DiscountAmount",
+          "sql_server_type": "float",
+          "source_declares_nullable": true,
+          "canonical_property": "line_discount_amount",
+          "label": "Line discount amount",
+          "role": "measure",
+          "definition": "Discount amount recorded for the sales line.",
+          "exposure": "candidate_for_approval",
+          "profile": {
+            "populated_rows": 60855,
+            "empty_or_null_marker_rows": 0,
+            "minimum": "0.0",
+            "maximum": "4005.2375999999999"
+          }
+        },
+        {
+          "ordinal": 18,
+          "source_column": "ProductStandardCost",
+          "sql_server_type": "money",
+          "source_declares_nullable": true,
+          "canonical_property": "line_product_standard_cost",
+          "label": "Standard cost per unit on the line",
+          "role": "attribute",
+          "definition": "Standard product cost recorded on the sales line. Distinct from total line cost or the latest product dimension reference cost.",
+          "exposure": "candidate_for_approval",
+          "profile": {
+            "populated_rows": 60855,
+            "empty_or_null_marker_rows": 0,
+            "minimum": "0.8565",
+            "maximum": "2171.2942"
+          }
+        },
+        {
+          "ordinal": 19,
+          "source_column": "TotalProductCost",
+          "sql_server_type": "money",
+          "source_declares_nullable": true,
+          "canonical_property": "line_total_product_cost",
+          "label": "Total product cost for the line",
+          "role": "measure",
+          "definition": "Total product cost recorded for the sales line. This alone does not include all business expenses.",
+          "exposure": "candidate_for_approval",
+          "profile": {
+            "populated_rows": 60855,
+            "empty_or_null_marker_rows": 0,
+            "minimum": "0.8565",
+            "maximum": "38530.3854"
+          }
+        },
+        {
+          "ordinal": 20,
+          "source_column": "SalesAmount",
+          "sql_server_type": "money",
+          "source_declares_nullable": true,
+          "canonical_property": "line_sales_amount",
+          "label": "Sales amount for the line",
+          "role": "measure",
+          "definition": "Reported sales amount recorded for this sales line. Tax and freight are supplied in separate fields.",
+          "exposure": "candidate_for_approval",
+          "profile": {
+            "populated_rows": 60855,
+            "empty_or_null_marker_rows": 0,
+            "minimum": "1.3740",
+            "maximum": "27893.6190"
+          }
+        },
+        {
+          "ordinal": 21,
+          "source_column": "TaxAmt",
+          "sql_server_type": "money",
+          "source_declares_nullable": true,
+          "canonical_property": "line_tax_amount",
+          "label": "Line tax amount",
+          "role": "measure",
+          "definition": "Tax amount recorded for the sales line. Keep tax treatment explicit when defining revenue.",
+          "exposure": "candidate_for_approval",
+          "profile": {
+            "populated_rows": 60855,
+            "empty_or_null_marker_rows": 0,
+            "minimum": "0.1099",
+            "maximum": "2231.4895"
+          }
+        },
+        {
+          "ordinal": 22,
+          "source_column": "Freight",
+          "sql_server_type": "money",
+          "source_declares_nullable": true,
+          "canonical_property": "line_freight_amount",
+          "label": "Line freight amount",
+          "role": "measure",
+          "definition": "Freight amount recorded for the sales line. The field alone does not establish the actual carrier expense.",
+          "exposure": "candidate_for_approval",
+          "profile": {
+            "populated_rows": 60855,
+            "empty_or_null_marker_rows": 0,
+            "minimum": "0.0344",
+            "maximum": "697.3405"
+          }
+        },
+        {
+          "ordinal": 23,
+          "source_column": "CarrierTrackingNumber",
+          "sql_server_type": "nvarchar(25)",
+          "source_declares_nullable": true,
+          "canonical_property": "carrier_tracking_reference",
+          "label": "Carrier tracking reference",
+          "role": "detail",
+          "definition": "Tracking identifier recorded on the order line. It may be shared by lines in a shipment and is excluded from ordinary exports by default.",
+          "exposure": "withheld",
+          "profile": {
+            "populated_rows": 60855,
+            "empty_or_null_marker_rows": 0
+          }
+        },
+        {
+          "ordinal": 24,
+          "source_column": "CustomerPONumber",
+          "sql_server_type": "nvarchar(25)",
+          "source_declares_nullable": true,
+          "canonical_property": "customer_purchase_order_reference",
+          "label": "Customer purchase order reference",
+          "role": "detail",
+          "definition": "External purchase order reference supplied by the customer, where present. It is not a procurement fact table.",
+          "exposure": "withheld",
+          "profile": {
+            "populated_rows": 60855,
+            "empty_or_null_marker_rows": 0
+          }
+        },
+        {
+          "ordinal": 25,
+          "source_column": "OrderDate",
+          "sql_server_type": "datetime",
+          "source_declares_nullable": true,
+          "canonical_property": "order_timestamp",
+          "label": "Order timestamp",
+          "role": "attribute",
+          "definition": "Physical order date or timestamp on the row. Reconcile with OrderDateKey and use one canonical date role for reporting.",
+          "exposure": "candidate_for_approval",
+          "profile": {
+            "populated_rows": 60855,
+            "empty_or_null_marker_rows": 0,
+            "minimum": "2010-12-29 00:00:00.000",
+            "maximum": "2013-11-29 00:00:00.000"
+          }
+        },
+        {
+          "ordinal": 26,
+          "source_column": "DueDate",
+          "sql_server_type": "datetime",
+          "source_declares_nullable": true,
+          "canonical_property": "due_timestamp",
+          "label": "Due timestamp",
+          "role": "attribute",
+          "definition": "Physical due date or timestamp. Reconcile with DueDateKey.",
+          "exposure": "candidate_for_approval",
+          "profile": {
+            "populated_rows": 60855,
+            "empty_or_null_marker_rows": 0,
+            "minimum": "2011-01-10 00:00:00.000",
+            "maximum": "2013-12-11 00:00:00.000"
+          }
+        },
+        {
+          "ordinal": 27,
+          "source_column": "ShipDate",
+          "sql_server_type": "datetime",
+          "source_declares_nullable": true,
+          "canonical_property": "ship_timestamp",
+          "label": "Shipment timestamp",
+          "role": "attribute",
+          "definition": "Physical shipment date or timestamp. Reconcile with ShipDateKey. It is not proof of delivery.",
+          "exposure": "candidate_for_approval",
+          "profile": {
+            "populated_rows": 60855,
+            "empty_or_null_marker_rows": 0,
+            "minimum": "2011-01-05 00:00:00.000",
+            "maximum": "2013-12-06 00:00:00.000"
+          }
+        }
+      ],
+      "channel": "Reseller"
+    },
+    "FactProductInventory": {
+      "file": "FactProductInventory.csv",
+      "sha256": "c15e1259ced958fa9f2b92fa260e1d682fa00037d985d9a07d4591449b8d0d8a",
+      "concept": "InventoryPosition",
+      "physical_schema": "dbo",
+      "row_identity": [
+        "ProductKey",
+        "DateKey"
+      ],
+      "coverage": {
+        "date_column": "DateKey",
+        "from": "2010-12-28",
+        "to": "2014-06-30"
+      },
+      "profile": {
+        "rows": 776286,
+        "distinct_row_keys": 776286,
+        "duplicate_key_rows": 0,
+        "events": {
+          "negative_stock_rows": 3319,
+          "zero_stock_rows": 738
+        },
+        "date_role_consistency": [
+          {
+            "key": "DateKey",
+            "date": "MovementDate",
+            "mismatch_rows_with_date_present": 0
+          }
+        ]
+      },
+      "columns": [
+        {
+          "ordinal": 1,
+          "source_column": "ProductKey",
+          "sql_server_type": "int",
+          "source_declares_nullable": false,
+          "canonical_property": "product_key",
+          "label": "Warehouse product record key",
+          "role": "join_key",
+          "definition": "Product dimension key for the inventory position. The source snapshot does not identify a warehouse, channel, or reseller.",
+          "exposure": "mapping_only",
+          "profile": {
+            "populated_rows": 776286,
+            "empty_or_null_marker_rows": 0,
+            "minimum": "1",
+            "maximum": "606"
+          }
+        },
+        {
+          "ordinal": 2,
+          "source_column": "DateKey",
+          "sql_server_type": "int",
+          "source_declares_nullable": false,
+          "canonical_property": "inventory_date_key",
+          "label": "Inventory date key",
+          "role": "join_key",
+          "definition": "Date dimension key for the inventory position. Keep distinct from the sales order date role.",
+          "exposure": "mapping_only",
+          "profile": {
+            "populated_rows": 776286,
+            "empty_or_null_marker_rows": 0,
+            "minimum": "20101228",
+            "maximum": "20140630"
+          }
+        },
+        {
+          "ordinal": 3,
+          "source_column": "MovementDate",
+          "sql_server_type": "date",
+          "source_declares_nullable": false,
+          "canonical_property": "inventory_movement_date",
+          "label": "Inventory movement date",
+          "role": "attribute",
+          "definition": "Physical inventory observation or movement date accompanying DateKey. Reconcile it with the date dimension.",
+          "exposure": "candidate_for_approval",
+          "profile": {
+            "populated_rows": 776286,
+            "empty_or_null_marker_rows": 0,
+            "minimum": "2010-12-28",
+            "maximum": "2014-06-30"
+          }
+        },
+        {
+          "ordinal": 4,
+          "source_column": "UnitCost",
+          "sql_server_type": "money",
+          "source_declares_nullable": false,
+          "canonical_property": "inventory_unit_cost",
+          "label": "Inventory unit cost",
+          "role": "attribute",
+          "definition": "Unit cost recorded for the product and inventory date. Unit cost is not additive across products or dates.",
+          "exposure": "candidate_for_approval",
+          "profile": {
+            "populated_rows": 776286,
+            "empty_or_null_marker_rows": 0,
+            "minimum": "0.1500",
+            "maximum": "1131.2500"
+          }
+        },
+        {
+          "ordinal": 5,
+          "source_column": "UnitsIn",
+          "sql_server_type": "int",
+          "source_declares_nullable": false,
+          "canonical_property": "inventory_units_in",
+          "label": "Units in",
+          "role": "measure",
+          "definition": "Inbound movement quantity recorded in the product-date row. The field does not identify the supplier or purchase order.",
+          "exposure": "candidate_for_approval",
+          "profile": {
+            "populated_rows": 776286,
+            "empty_or_null_marker_rows": 0,
+            "minimum": "0",
+            "maximum": "498"
+          }
+        },
+        {
+          "ordinal": 6,
+          "source_column": "UnitsOut",
+          "sql_server_type": "int",
+          "source_declares_nullable": false,
+          "canonical_property": "inventory_units_out",
+          "label": "Units out",
+          "role": "measure",
+          "definition": "Outbound movement quantity recorded in the product-date row. Outbound movement is not necessarily equivalent to sales order quantity.",
+          "exposure": "candidate_for_approval",
+          "profile": {
+            "populated_rows": 776286,
+            "empty_or_null_marker_rows": 0,
+            "minimum": "0",
+            "maximum": "498"
+          }
+        },
+        {
+          "ordinal": 7,
+          "source_column": "UnitsBalance",
+          "sql_server_type": "int",
+          "source_declares_nullable": false,
+          "canonical_property": "stock_on_hand",
+          "label": "Stock on hand",
+          "role": "snapshot",
+          "definition": "Recorded closing units balance at product and date grain. Sum across products at one date where meaningful. Do not sum balances across dates. Flag negative values for review.",
+          "exposure": "candidate_for_approval",
+          "profile": {
+            "populated_rows": 776286,
+            "empty_or_null_marker_rows": 0,
+            "minimum": "-494",
+            "maximum": "875"
+          }
+        }
+      ]
+    }
+  },
+  "joins": [
+    {
+      "id": "FK_DimProduct_DimProductSubcategory",
+      "from_table": "DimProduct",
+      "from_column": "ProductSubcategoryKey",
+      "to_table": "DimProductSubcategory",
+      "to_column": "ProductSubcategoryKey",
+      "role": "product_subcategory",
+      "cardinality": "many_to_one",
+      "availability": "requires_additional_dataset_approval",
+      "definition_source": "declared foreign key in supplied instawdbdw.sql"
+    },
+    {
+      "id": "FK_FactInternetSales_DimCurrency",
+      "from_table": "FactInternetSales",
+      "from_column": "CurrencyKey",
+      "to_table": "DimCurrency",
+      "to_column": "CurrencyKey",
+      "role": "currency",
+      "cardinality": "many_to_one",
+      "availability": "requires_additional_dataset_approval",
+      "definition_source": "declared foreign key in supplied instawdbdw.sql"
+    },
+    {
+      "id": "FK_FactInternetSales_DimCustomer",
+      "from_table": "FactInternetSales",
+      "from_column": "CustomerKey",
+      "to_table": "DimCustomer",
+      "to_column": "CustomerKey",
+      "role": "customer",
+      "cardinality": "many_to_one",
+      "availability": "requires_additional_dataset_approval",
+      "definition_source": "declared foreign key in supplied instawdbdw.sql"
+    },
+    {
+      "id": "FK_FactInternetSales_DimDate",
+      "from_table": "FactInternetSales",
+      "from_column": "OrderDateKey",
+      "to_table": "DimDate",
+      "to_column": "DateKey",
+      "role": "ordered_on",
+      "cardinality": "many_to_one",
+      "availability": "seeded",
+      "definition_source": "declared foreign key in supplied instawdbdw.sql",
+      "profile": {
+        "source_rows": 60398,
+        "matched_rows": 60398,
+        "unmatched_rows": 0
+      }
+    },
+    {
+      "id": "FK_FactInternetSales_DimDate1",
+      "from_table": "FactInternetSales",
+      "from_column": "DueDateKey",
+      "to_table": "DimDate",
+      "to_column": "DateKey",
+      "role": "due_on",
+      "cardinality": "many_to_one",
+      "availability": "seeded",
+      "definition_source": "declared foreign key in supplied instawdbdw.sql",
+      "profile": {
+        "source_rows": 60398,
+        "matched_rows": 60398,
+        "unmatched_rows": 0
+      }
+    },
+    {
+      "id": "FK_FactInternetSales_DimDate2",
+      "from_table": "FactInternetSales",
+      "from_column": "ShipDateKey",
+      "to_table": "DimDate",
+      "to_column": "DateKey",
+      "role": "shipped_on",
+      "cardinality": "many_to_one",
+      "availability": "seeded",
+      "definition_source": "declared foreign key in supplied instawdbdw.sql",
+      "profile": {
+        "source_rows": 60398,
+        "matched_rows": 60398,
+        "unmatched_rows": 0
+      }
+    },
+    {
+      "id": "FK_FactInternetSales_DimProduct",
+      "from_table": "FactInternetSales",
+      "from_column": "ProductKey",
+      "to_table": "DimProduct",
+      "to_column": "ProductKey",
+      "role": "product",
+      "cardinality": "many_to_one",
+      "availability": "seeded",
+      "definition_source": "declared foreign key in supplied instawdbdw.sql",
+      "profile": {
+        "source_rows": 60398,
+        "matched_rows": 60398,
+        "unmatched_rows": 0
+      }
+    },
+    {
+      "id": "FK_FactInternetSales_DimPromotion",
+      "from_table": "FactInternetSales",
+      "from_column": "PromotionKey",
+      "to_table": "DimPromotion",
+      "to_column": "PromotionKey",
+      "role": "promotion",
+      "cardinality": "many_to_one",
+      "availability": "requires_additional_dataset_approval",
+      "definition_source": "declared foreign key in supplied instawdbdw.sql"
+    },
+    {
+      "id": "FK_FactInternetSales_DimSalesTerritory",
+      "from_table": "FactInternetSales",
+      "from_column": "SalesTerritoryKey",
+      "to_table": "DimSalesTerritory",
+      "to_column": "SalesTerritoryKey",
+      "role": "sales_territory",
+      "cardinality": "many_to_one",
+      "availability": "requires_additional_dataset_approval",
+      "definition_source": "declared foreign key in supplied instawdbdw.sql"
+    },
+    {
+      "id": "FK_FactProductInventory_DimDate",
+      "from_table": "FactProductInventory",
+      "from_column": "DateKey",
+      "to_table": "DimDate",
+      "to_column": "DateKey",
+      "role": "observed_on",
+      "cardinality": "many_to_one",
+      "availability": "seeded",
+      "definition_source": "declared foreign key in supplied instawdbdw.sql",
+      "profile": {
+        "source_rows": 776286,
+        "matched_rows": 776286,
+        "unmatched_rows": 0
+      }
+    },
+    {
+      "id": "FK_FactProductInventory_DimProduct",
+      "from_table": "FactProductInventory",
+      "from_column": "ProductKey",
+      "to_table": "DimProduct",
+      "to_column": "ProductKey",
+      "role": "product",
+      "cardinality": "many_to_one",
+      "availability": "seeded",
+      "definition_source": "declared foreign key in supplied instawdbdw.sql",
+      "profile": {
+        "source_rows": 776286,
+        "matched_rows": 776286,
+        "unmatched_rows": 0
+      }
+    },
+    {
+      "id": "FK_FactResellerSales_DimCurrency",
+      "from_table": "FactResellerSales",
+      "from_column": "CurrencyKey",
+      "to_table": "DimCurrency",
+      "to_column": "CurrencyKey",
+      "role": "currency",
+      "cardinality": "many_to_one",
+      "availability": "requires_additional_dataset_approval",
+      "definition_source": "declared foreign key in supplied instawdbdw.sql"
+    },
+    {
+      "id": "FK_FactResellerSales_DimDate",
+      "from_table": "FactResellerSales",
+      "from_column": "OrderDateKey",
+      "to_table": "DimDate",
+      "to_column": "DateKey",
+      "role": "ordered_on",
+      "cardinality": "many_to_one",
+      "availability": "seeded",
+      "definition_source": "declared foreign key in supplied instawdbdw.sql",
+      "profile": {
+        "source_rows": 60855,
+        "matched_rows": 60855,
+        "unmatched_rows": 0
+      }
+    },
+    {
+      "id": "FK_FactResellerSales_DimDate1",
+      "from_table": "FactResellerSales",
+      "from_column": "DueDateKey",
+      "to_table": "DimDate",
+      "to_column": "DateKey",
+      "role": "due_on",
+      "cardinality": "many_to_one",
+      "availability": "seeded",
+      "definition_source": "declared foreign key in supplied instawdbdw.sql",
+      "profile": {
+        "source_rows": 60855,
+        "matched_rows": 60855,
+        "unmatched_rows": 0
+      }
+    },
+    {
+      "id": "FK_FactResellerSales_DimDate2",
+      "from_table": "FactResellerSales",
+      "from_column": "ShipDateKey",
+      "to_table": "DimDate",
+      "to_column": "DateKey",
+      "role": "shipped_on",
+      "cardinality": "many_to_one",
+      "availability": "seeded",
+      "definition_source": "declared foreign key in supplied instawdbdw.sql",
+      "profile": {
+        "source_rows": 60855,
+        "matched_rows": 60855,
+        "unmatched_rows": 0
+      }
+    },
+    {
+      "id": "FK_FactResellerSales_DimEmployee",
+      "from_table": "FactResellerSales",
+      "from_column": "EmployeeKey",
+      "to_table": "DimEmployee",
+      "to_column": "EmployeeKey",
+      "role": "employee",
+      "cardinality": "many_to_one",
+      "availability": "requires_additional_dataset_approval",
+      "definition_source": "declared foreign key in supplied instawdbdw.sql"
+    },
+    {
+      "id": "FK_FactResellerSales_DimProduct",
+      "from_table": "FactResellerSales",
+      "from_column": "ProductKey",
+      "to_table": "DimProduct",
+      "to_column": "ProductKey",
+      "role": "product",
+      "cardinality": "many_to_one",
+      "availability": "seeded",
+      "definition_source": "declared foreign key in supplied instawdbdw.sql",
+      "profile": {
+        "source_rows": 60855,
+        "matched_rows": 60855,
+        "unmatched_rows": 0
+      }
+    },
+    {
+      "id": "FK_FactResellerSales_DimPromotion",
+      "from_table": "FactResellerSales",
+      "from_column": "PromotionKey",
+      "to_table": "DimPromotion",
+      "to_column": "PromotionKey",
+      "role": "promotion",
+      "cardinality": "many_to_one",
+      "availability": "requires_additional_dataset_approval",
+      "definition_source": "declared foreign key in supplied instawdbdw.sql"
+    },
+    {
+      "id": "FK_FactResellerSales_DimReseller",
+      "from_table": "FactResellerSales",
+      "from_column": "ResellerKey",
+      "to_table": "DimReseller",
+      "to_column": "ResellerKey",
+      "role": "reseller",
+      "cardinality": "many_to_one",
+      "availability": "requires_additional_dataset_approval",
+      "definition_source": "declared foreign key in supplied instawdbdw.sql"
+    },
+    {
+      "id": "FK_FactResellerSales_DimSalesTerritory",
+      "from_table": "FactResellerSales",
+      "from_column": "SalesTerritoryKey",
+      "to_table": "DimSalesTerritory",
+      "to_column": "SalesTerritoryKey",
+      "role": "sales_territory",
+      "cardinality": "many_to_one",
+      "availability": "requires_additional_dataset_approval",
+      "definition_source": "declared foreign key in supplied instawdbdw.sql"
+    }
+  ],
+  "cross_fact_rules": [
+    "Combine Internet and Reseller sales with UNION ALL and an explicit channel field. Keep customer and reseller roles distinct.",
+    "Join each fact to Product using ProductKey. A business product code can appear on multiple versioned product dimension rows.",
+    "Join each fact to Date using the approved date role. Default sales to OrderDateKey and inventory to DateKey.",
+    "Aggregate order lines to the requested product and time grain before combining them with inventory. At period end, join sales totals by product to the stock observation at the approved cutoff.",
+    "Stock has no channel, reseller, customer, sales territory, or warehouse key. Keep shared stock separate from sales slices at those grains.",
+    "Use the explicit shared reporting window. Inventory extends beyond the recorded sales period. Preserve unknown stock when a requested date or product has no snapshot."
+  ],
+  "metrics": {
+    "sales_line_count": {
+      "label": "Sales order lines",
+      "definition": "Count distinct channel, sales order number, and line number tuples in approved period.",
+      "aggregation": "distinct_count",
+      "date_role": "order_date",
+      "can_group_by": [
+        "product",
+        "order_date",
+        "channel"
+      ]
+    },
+    "order_count": {
+      "label": "Sales orders",
+      "definition": "Count distinct channel and sales order number pairs. Do not sum subgroup order counts after a line-level grouping.",
+      "aggregation": "distinct_count",
+      "date_role": "order_date",
+      "can_group_by": [
+        "product",
+        "order_date",
+        "channel"
+      ]
+    },
+    "units_ordered": {
+      "label": "Units ordered",
+      "definition": "Sum the recorded OrderQuantity from both sales facts using UNION ALL and an explicit channel label. Handle missing quantities explicitly.",
+      "aggregation": "sum",
+      "source_property": "units_ordered",
+      "date_role": "order_date",
+      "can_group_by": [
+        "product",
+        "order_date",
+        "channel"
+      ]
+    },
+    "recorded_sales_amount": {
+      "label": "Recorded sales amount",
+      "definition": "Sum SalesAmount at sales-line grain after confirming that the selected amounts share a reporting currency or that conversion has been approved. Invoice/payment data is outside the seed.",
+      "aggregation": "sum_after_currency_validation",
+      "source_property": "line_sales_amount",
+      "date_role": "order_date",
+      "can_group_by": [
+        "product",
+        "order_date",
+        "channel",
+        "currency_key"
+      ]
+    },
+    "stock_on_hand": {
+      "label": "Stock on hand",
+      "definition": "Use exactly one UnitsBalance observation per product on the approved as-of date. Combine stock at the same date only where product quantities are meaningfully comparable. Treat a missing snapshot as missing. Keep zero and negative balances distinguishable.",
+      "aggregation": "as_of_snapshot",
+      "source_property": "stock_on_hand",
+      "date_role": "inventory_observation_date",
+      "can_group_by": [
+        "product",
+        "inventory_date"
+      ]
+    },
+    "inventory_units_in": {
+      "label": "Inventory units in",
+      "definition": "Sum UnitsIn over selected product-date observations. Use the source movement direction and sign.",
+      "aggregation": "sum",
+      "source_property": "inventory_units_in",
+      "date_role": "inventory_observation_date",
+      "can_group_by": [
+        "product",
+        "inventory_date"
+      ]
+    },
+    "inventory_units_out": {
+      "label": "Inventory units out",
+      "definition": "Sum UnitsOut over selected product-date observations. Do not substitute it for ordered units without a reconciled definition.",
+      "aggregation": "sum",
+      "source_property": "inventory_units_out",
+      "date_role": "inventory_observation_date",
+      "can_group_by": [
+        "product",
+        "inventory_date"
+      ]
+    },
+    "days_of_stock_cover": {
+      "label": "Estimated days of stock cover",
+      "definition": "Positive closing UnitsBalance divided by average daily units ordered over an approved historical lookback ending at the inventory cutoff. Include all calendar days in the lookback. The result is conditional on the observed channels and sales pace.",
+      "aggregation": "ratio_at_product_and_as_of_date",
+      "date_role": "order_date_and_inventory_observation_date",
+      "dependencies": [
+        "stock_on_hand",
+        "units_ordered"
+      ],
+      "exception_policy": {
+        "missing_snapshot": "unknown_inventory",
+        "zero_snapshot": "zero_recorded_stock",
+        "negative_snapshot": "stock_reconciliation_exception",
+        "non_positive_order_pace": "insufficient_demand_basis"
+      },
+      "can_group_by": [
+        "product",
+        "as_of_date"
+      ]
+    },
+    "gross_margin_pct": {
+      "label": "Gross margin %",
+      "definition": "For sales lines recorded in USD (CurrencyKey = 100) only: 100 × (SUM(SalesAmount) − SUM(TotalProductCost)) ÷ SUM(SalesAmount) per product, over the approved order period. Lines in other currencies are excluded, never converted. Products whose USD sales total is zero or negative get no margin and are excluded. TotalProductCost is the recorded product cost only, not all business expenses.",
+      "aggregation": "ratio_of_sums",
+      "source_property": "line_sales_amount",
+      "cost_property": "line_total_product_cost",
+      "currency_filter": {
+        "source_property": "currency_key",
+        "value": 100,
+        "currency": "USD",
+        "confirmed_by": "data owner; the currency dimension (DimCurrency) is outside the loaded tables"
+      },
+      "exception_policy": {
+        "non_positive_sales_total": "excluded"
+      },
+      "date_role": "order_date",
+      "can_group_by": [
+        "product"
+      ]
+    }
+  },
+  "checks": {
+    "sales_amount_matches_extended_minus_discount_within_0_01": {
+      "FactInternetSales": {
+        "sales_amount_reconciliation_rows": 60398,
+        "sales_amount_reconciliation_differences_over_0_01": 0
+      },
+      "FactResellerSales": {
+        "sales_amount_reconciliation_rows": 60855,
+        "sales_amount_reconciliation_differences_over_0_01": 0
+      }
+    },
+    "inventory_demo_reference": {
+      "orders_from": "2013-10-01",
+      "orders_to": "2013-10-31",
+      "inventory_as_of": "2013-10-31",
+      "matched_products_with_positive_orders": 165,
+      "positive_stock_below_14_days_of_cover": 20,
+      "zero_stock": 3,
+      "negative_stock": 9
+    }
+  },
+  "onboarding": {
+    "approval_required": true,
+    "mapping_fields": [
+      "source_table",
+      "source_column",
+      "canonical_property",
+      "confirmed_meaning",
+      "type_and_unit",
+      "row_grain",
+      "join_key_and_cardinality",
+      "date_role",
+      "aggregation",
+      "allowed_use"
+    ],
+    "workflow": [
+      "Preview source headers and profile candidates in staging.",
+      "Suggest mappings to seeded properties and explain differences in meaning or grain.",
+      "Ask the user or data owner to confirm ambiguous mappings, currency and stock definitions, permitted relationships, and the report use case.",
+      "Validate mappings and independent reference outputs before publishing the approved catalog version."
+    ],
+    "preserve_physical_headers": true,
+    "unmapped_fields_policy": "Keep documented for review and exclude from agent queries until approved.",
+    "runtime_policy": "Expose the approved version of the catalog, allowlisted join paths, and approved metric definitions. Bind query approval to the dataset and catalog version."
+  },
+  "coverage_summary": {
+    "physical_tables": 5,
+    "physical_columns": 115,
+    "source_rows": 901797,
+    "in_scope_foreign_keys": 10,
+    "external_foreign_keys": 10
+  }
+}

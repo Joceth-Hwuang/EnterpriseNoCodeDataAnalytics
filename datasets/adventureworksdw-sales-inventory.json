@@ -1,0 +1,266 @@
+{
+  "dataset_id": "adventureworksdw-sales-inventory",
+  "version": "1.1.0",
+  "label": "AdventureWorksDW sales and inventory",
+  "description": "Which products to review (sales pace against month-end stock, days of cover, zero and negative balances), gross margin % by product for USD sales, and units ordered by product, for Internet and Reseller orders in a chosen period.",
+  "catalog": "catalog/adventureworksdw-ontology.json",
+  "runtime": {
+    "engine": "adventureworksdw",
+    "database": "build/adventureworks.db"
+  },
+  "approved_fields": {
+    "DimProduct": [
+      "ProductKey",
+      "ProductAlternateKey",
+      "EnglishProductName",
+      "FinishedGoodsFlag",
+      "Color",
+      "SafetyStockLevel",
+      "ReorderPoint",
+      "Size",
+      "ProductLine",
+      "Class",
+      "Style",
+      "ModelName",
+      "StartDate",
+      "EndDate",
+      "Status"
+    ],
+    "DimDate": [
+      "DateKey",
+      "FullDateAlternateKey",
+      "DayNumberOfMonth",
+      "EnglishMonthName",
+      "MonthNumberOfYear",
+      "CalendarQuarter",
+      "CalendarYear",
+      "FiscalQuarter",
+      "FiscalYear"
+    ],
+    "FactInternetSales": [
+      "ProductKey",
+      "OrderDateKey",
+      "SalesOrderNumber",
+      "SalesOrderLineNumber",
+      "OrderQuantity",
+      "OrderDate",
+      "CurrencyKey",
+      "SalesAmount",
+      "TotalProductCost"
+    ],
+    "FactResellerSales": [
+      "ProductKey",
+      "OrderDateKey",
+      "SalesOrderNumber",
+      "SalesOrderLineNumber",
+      "OrderQuantity",
+      "OrderDate",
+      "CurrencyKey",
+      "SalesAmount",
+      "TotalProductCost"
+    ],
+    "FactProductInventory": [
+      "ProductKey",
+      "DateKey",
+      "MovementDate",
+      "UnitsIn",
+      "UnitsOut",
+      "UnitsBalance"
+    ]
+  },
+  "approved_joins": [
+    "FK_FactInternetSales_DimProduct",
+    "FK_FactResellerSales_DimProduct",
+    "FK_FactProductInventory_DimProduct",
+    "FK_FactInternetSales_DimDate",
+    "FK_FactResellerSales_DimDate",
+    "FK_FactProductInventory_DimDate"
+  ],
+  "approved_metrics": [
+    "sales_line_count",
+    "order_count",
+    "units_ordered",
+    "stock_on_hand",
+    "inventory_units_in",
+    "inventory_units_out",
+    "days_of_stock_cover",
+    "gross_margin_pct"
+  ],
+  "report_types": [
+    "stock_review",
+    "gross_margin",
+    "sales_by_product"
+  ],
+  "vocabulary": {
+    "channels": {
+      "Internet": [
+        "internet",
+        "online",
+        "web",
+        "e-commerce",
+        "ecommerce"
+      ],
+      "Reseller": [
+        "reseller",
+        "resellers",
+        "wholesale",
+        "dealer",
+        "dealers"
+      ]
+    },
+    "report_types": {
+      "stock_review": [
+        "stock",
+        "stocks",
+        "inventory",
+        "cover",
+        "on hand",
+        "month-end",
+        "month end",
+        "balance",
+        "balances",
+        "reorder",
+        "out of stock",
+        "stock-out",
+        "stockout",
+        "review"
+      ],
+      "sales_by_product": [
+        "units",
+        "units ordered",
+        "orders",
+        "sales",
+        "sold",
+        "best sellers",
+        "top products"
+      ],
+      "gross_margin": [
+        "margin",
+        "margins",
+        "profit margin",
+        "profit margins",
+        "gross margin",
+        "gross margins",
+        "margin %",
+        "most profitable",
+        "least profitable",
+        "profitability"
+      ]
+    },
+    "concepts": {
+      "InventoryPosition": [
+        "stock",
+        "inventory",
+        "on hand",
+        "stock cover",
+        "days of cover",
+        "balance",
+        "balances",
+        "stock-out"
+      ]
+    },
+    "external_dimensions": {
+      "reseller": [
+        "reseller names",
+        "reseller accounts",
+        "reseller businesses",
+        "reseller types"
+      ],
+      "sales_territory": [
+        "territory",
+        "territories",
+        "region",
+        "regions",
+        "country",
+        "countries",
+        "geography"
+      ],
+      "employee": [
+        "employee",
+        "employees",
+        "sales rep",
+        "sales reps",
+        "salesperson",
+        "salespeople"
+      ],
+      "customer": [
+        "customer",
+        "customers"
+      ],
+      "promotion": [
+        "promotion",
+        "promotions",
+        "discount",
+        "discounts"
+      ],
+      "currency": [
+        "currency",
+        "currencies"
+      ],
+      "product_subcategory": [
+        "subcategory",
+        "subcategories",
+        "product category"
+      ]
+    }
+  },
+  "unapproved_metric_notes": {
+    "recorded_sales_amount": {
+      "terms": [
+        "revenue",
+        "sales amount",
+        "sales amounts",
+        "sales value",
+        "turnover",
+        "income",
+        "how much money",
+        "dollars",
+        "euros",
+        "gmv"
+      ],
+      "needs": "a confirmed reporting currency (sales amounts carry a CurrencyKey whose currency dimension is outside this dataset)",
+      "offer": "report units ordered and orders by product and channel"
+    }
+  },
+  "unsupported_topics": {
+    "profit": {
+      "terms": [
+        "profit",
+        "profits",
+        "net profit",
+        "total profit",
+        "profit amount",
+        "net margin",
+        "operating margin",
+        "cogs",
+        "roi",
+        "return on investment"
+      ],
+      "topic": "profit amounts, net or operating margin, or return on investment",
+      "needs": "business expenses and an approved profit definition; the catalog only records product cost per sales line",
+      "offer": "report gross margin % by product for USD sales"
+    },
+    "location": {
+      "terms": [
+        "warehouse",
+        "warehouses",
+        "stock location",
+        "stock locations",
+        "bin",
+        "bins",
+        "store",
+        "stores",
+        "site",
+        "sites"
+      ],
+      "topic": "warehouses or stock locations",
+      "needs": "a location dimension; the catalog's inventory grain is product and date, with no location",
+      "offer": "report stock by product on a date"
+    }
+  },
+  "examples": [
+    "Which products should we review based on October 2013 sales and month-end stock?",
+    "Which products have the biggest profit margin in Q3 2013?",
+    "Units ordered by product for Q3 2013, reseller only."
+  ]
+}

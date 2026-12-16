@@ -24,18 +24,21 @@ TRACE_CONTENT = os.getenv("NOCODEANALYTICS_TRACE_CONTENT", "false").strip().lowe
 for _var in ("LANGSMITH_TRACING", "LANGSMITH_TRACING_V2", "LANGCHAIN_TRACING_V2", "LANGCHAIN_TRACING"):
     os.environ[_var] = "false"
 
-# Input CSVs (Kaggle: olistbr/marketing-funnel-olist and olistbr/brazilian-ecommerce)
-DATA_DIR = Path(os.getenv("OLIST_DATA_DIR", ROOT / "data"))
-CSV_FILES = {
-    "leads": os.getenv("OLIST_LEADS_CSV", "olist_marketing_qualified_leads_dataset.csv"),
-    "deals": os.getenv("OLIST_DEALS_CSV", "olist_closed_deals_dataset.csv"),
-    "order_items": os.getenv("OLIST_ITEMS_CSV", "olist_order_items_dataset.csv"),
-    "orders": os.getenv("OLIST_ORDERS_CSV", "olist_orders_dataset.csv"),
-}
+# AdventureWorksDW demo data (Microsoft sample warehouse). The archive and the extracted files stay out of Git.
+DATA_DIR = Path(os.getenv("AW_DATA_DIR", ROOT / "data" / "adventureworks"))
+ARCHIVE = Path(os.getenv("AW_ARCHIVE", DATA_DIR / "AdventureWorksDW-data-warehouse-install-script.zip"))
+# Versioned reporting catalog (ontology). Committed with the code; its file hash is part of every approval.
+CATALOG_PATH = Path(os.getenv("AW_CATALOG", ROOT / "catalog" / "adventureworksdw-ontology.json"))
+# Dataset configurations: each approves a subset of a catalog for reporting (see nocodeanalytics/datasets.py).
+DATASETS_DIR = Path(os.getenv("NOCODEANALYTICS_DATASETS_DIR", ROOT / "datasets"))
+# The five tables loaded from the archive for this use case (all other archive files stay outside the reporting catalog)
+TABLES = ["DimProduct", "DimDate", "FactInternetSales", "FactResellerSales", "FactProductInventory"]
 
-# Built reporting database (rebuilt by `python -m nocodeanalytics.ingest`)
-DB_PATH = Path(os.getenv("OLIST_DB_PATH", ROOT / "build" / "olist_reporting.db"))
-RUN_LOG = Path(os.getenv("OLIST_RUN_LOG", ROOT / "build" / "run_log.jsonl"))
+# Built reporting database (rebuilt by `python -m nocodeanalytics.ingest`) and local, git-ignored state
+DB_PATH = Path(os.getenv("AW_DB_PATH", ROOT / "build" / "adventureworks.db"))
+RUN_LOG = Path(os.getenv("AW_RUN_LOG", ROOT / "build" / "run_log.jsonl"))
+# Per-dataset activation records (a person's review of each dataset's mapping), keyed by dataset id
+CATALOG_ACTIVATION = Path(os.getenv("AW_CATALOG_ACTIVATION", ROOT / "build" / "catalog_activation.json"))
 
 # Models (check installed tags with `ollama list`)
 OLLAMA_HOST = os.getenv("OLLAMA_HOST", "http://localhost:11434")
@@ -44,17 +47,13 @@ SQL_MODEL = os.getenv("SQL_MODEL", "qwen3:8b")
 REPORT_MODEL = os.getenv("REPORT_MODEL", "qwen3:8b")
 MODEL_TIMEOUT_S = float(os.getenv("MODEL_TIMEOUT_S", "240"))
 
-# Business rules
-SIGNUP_WINDOW_DAYS = 60
-ACTIVATION_WINDOW_DAYS = 30
-
 # Query guardrails
 QUERY_ROW_CAP = int(os.getenv("QUERY_ROW_CAP", "5000"))
 QUERY_DEADLINE_S = float(os.getenv("QUERY_DEADLINE_S", "10"))
 
-# Conditional drill-down rule (shown verbatim in the plan)
-DRILL_MIN_SIGNED_SELLERS = int(os.getenv("DRILL_MIN_SIGNED_SELLERS", "20"))
-DRILL_MIN_GAP_PTS = float(os.getenv("DRILL_MIN_GAP_PTS", "5"))
+# Conditional follow-up rule (shown verbatim in the plan): inventory movements for negative closing balances
+FOLLOWUP_MIN_NEGATIVE = int(os.getenv("FOLLOWUP_MIN_NEGATIVE", "1"))
+FOLLOWUP_MAX_PRODUCTS = int(os.getenv("FOLLOWUP_MAX_PRODUCTS", "50"))
 
 # Guardrails
 MAX_MESSAGE_CHARS = int(os.getenv("MAX_MESSAGE_CHARS", "2000"))   # longer chat messages are refused before any model call

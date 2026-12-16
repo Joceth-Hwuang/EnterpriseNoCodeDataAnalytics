@@ -191,8 +191,8 @@ def flush():
 
 def brief_summary(brief: dict) -> dict:
     """Scope fields only — no free text from the user."""
-    return {k: brief.get(k) for k in ("cohort_start", "cohort_end", "period_label", "sources", "metrics",
-                                      "detail_extract", "analysis_requested", "output_intent")}
+    return {k: brief.get(k) for k in ("dataset_id", "catalog_version", "report_type", "period_start", "period_end", "period_label",
+                                      "as_of_date", "channels", "cover_threshold_days", "analysis_requested")}
 
 
 def content(**kw) -> dict:

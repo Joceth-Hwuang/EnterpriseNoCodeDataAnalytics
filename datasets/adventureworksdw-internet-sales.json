@@ -1,0 +1,202 @@
+{
+  "dataset_id": "adventureworksdw-internet-sales",
+  "version": "1.0.0",
+  "label": "AdventureWorksDW internet sales",
+  "description": "Units ordered, orders and order lines by product for Internet orders in a chosen period. Reseller sales and inventory are not part of this dataset.",
+  "catalog": "catalog/adventureworksdw-ontology.json",
+  "runtime": {
+    "engine": "adventureworksdw",
+    "database": "build/adventureworks.db"
+  },
+  "approved_fields": {
+    "DimProduct": [
+      "ProductKey",
+      "ProductAlternateKey",
+      "EnglishProductName",
+      "FinishedGoodsFlag",
+      "Color",
+      "SafetyStockLevel",
+      "ReorderPoint",
+      "Size",
+      "ProductLine",
+      "Class",
+      "Style",
+      "ModelName",
+      "StartDate",
+      "EndDate",
+      "Status"
+    ],
+    "DimDate": [
+      "DateKey",
+      "FullDateAlternateKey",
+      "DayNumberOfMonth",
+      "EnglishMonthName",
+      "MonthNumberOfYear",
+      "CalendarQuarter",
+      "CalendarYear",
+      "FiscalQuarter",
+      "FiscalYear"
+    ],
+    "FactInternetSales": [
+      "ProductKey",
+      "OrderDateKey",
+      "SalesOrderNumber",
+      "SalesOrderLineNumber",
+      "OrderQuantity",
+      "OrderDate"
+    ]
+  },
+  "approved_joins": [
+    "FK_FactInternetSales_DimProduct",
+    "FK_FactInternetSales_DimDate"
+  ],
+  "approved_metrics": [
+    "sales_line_count",
+    "order_count",
+    "units_ordered"
+  ],
+  "report_types": [
+    "sales_by_product"
+  ],
+  "vocabulary": {
+    "channels": {
+      "Internet": [
+        "internet",
+        "online",
+        "web",
+        "e-commerce",
+        "ecommerce"
+      ],
+      "Reseller": [
+        "reseller",
+        "resellers",
+        "wholesale",
+        "dealer",
+        "dealers"
+      ]
+    },
+    "report_types": {
+      "sales_by_product": [
+        "units",
+        "units ordered",
+        "orders",
+        "sales",
+        "sold",
+        "best sellers",
+        "top products"
+      ]
+    },
+    "concepts": {
+      "InventoryPosition": [
+        "stock",
+        "inventory",
+        "on hand",
+        "stock cover",
+        "days of cover",
+        "balance",
+        "balances",
+        "stock-out"
+      ]
+    },
+    "external_dimensions": {
+      "reseller": [
+        "reseller names",
+        "reseller accounts",
+        "reseller businesses",
+        "reseller types"
+      ],
+      "sales_territory": [
+        "territory",
+        "territories",
+        "region",
+        "regions",
+        "country",
+        "countries",
+        "geography"
+      ],
+      "employee": [
+        "employee",
+        "employees",
+        "sales rep",
+        "sales reps",
+        "salesperson",
+        "salespeople"
+      ],
+      "customer": [
+        "customer",
+        "customers"
+      ],
+      "promotion": [
+        "promotion",
+        "promotions",
+        "discount",
+        "discounts"
+      ],
+      "currency": [
+        "currency",
+        "currencies"
+      ],
+      "product_subcategory": [
+        "subcategory",
+        "subcategories",
+        "product category"
+      ]
+    }
+  },
+  "unapproved_metric_notes": {
+    "recorded_sales_amount": {
+      "terms": [
+        "revenue",
+        "sales amount",
+        "sales amounts",
+        "sales value",
+        "turnover",
+        "income",
+        "how much money",
+        "dollars",
+        "euros",
+        "gmv"
+      ],
+      "needs": "a confirmed reporting currency (sales amounts carry a CurrencyKey whose currency dimension is outside this dataset)",
+      "offer": "report units ordered and orders by product and channel"
+    }
+  },
+  "unsupported_topics": {
+    "profit": {
+      "terms": [
+        "profit",
+        "profits",
+        "profitability",
+        "margin",
+        "margins",
+        "gross margin",
+        "cogs",
+        "roi"
+      ],
+      "topic": "profit, margin or cost",
+      "needs": "an approved currency and cost definition, which this dataset configuration does not include",
+      "offer": "report units ordered by product and channel"
+    },
+    "location": {
+      "terms": [
+        "warehouse",
+        "warehouses",
+        "stock location",
+        "stock locations",
+        "bin",
+        "bins",
+        "store",
+        "stores",
+        "site",
+        "sites"
+      ],
+      "topic": "warehouses or stock locations",
+      "needs": "a location dimension; the catalog's inventory grain is product and date, with no location",
+      "offer": "report stock by product on a date"
+    }
+  },
+  "examples": [
+    "Units ordered by product for October 2013.",
+    "Top products by units ordered in Q3 2013."
+  ]
+}

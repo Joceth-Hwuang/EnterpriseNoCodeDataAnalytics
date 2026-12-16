@@ -1,7 +1,21 @@
-"""Trusted reporting layer: metric definitions, cohort attribution, and the guarded query executor.
+"""Trusted reporting layer: approved relations, metric definitions and the guarded query executor, built from the
+active dataset's approved scope (see datasets.py), never from the whole catalog.
 
-The agent never sees raw tables. Each query runs against a TEMP relation `funnel` that this module
-builds from vetted SQL with the approved cohort and source filter bound as parameters.
+The agent never sees the warehouse tables. Each query runs against TEMP relations that this module builds from vetted
+SQL templates for one approved scope (dataset, order period, stock date, channels and, for the follow-up, a product
+list). A relation exists only if the dataset approves its tables and the catalog joins that connect them, and it
+carries only the approved columns (original headers):
+
+  product             DimProduct, approved descriptive columns
+  date_dim            DimDate, for the approved period
+  sales_order_line    each approved sales fact (one per channel), UNION ALL with an explicit Channel label
+  inventory_snapshot  FactProductInventory at the approved stock date: exactly one UnitsBalance per product
+  inventory_movement  FactProductInventory rows from the period start to the stock date
+
+Joins in an agent's query may only equate columns that an approved catalog join connects (e.g. ProductKey with
+ProductKey). External dimensions (customer, reseller, territory, promotion, currency, employee) are never loaded and
+their keys are never exposed. Report types are templates that are enabled only when every relation and metric they
+need is approved.
 """
 from __future__ import annotations
 
@@ -12,115 +26,228 @@ import sqlite3
 import time
 from functools import lru_cache
 
-from . import config
+from . import config, datasets
+from .datasets import DatasetConfigError
 
-RELATION = "funnel"
+# Relation templates. A relation is enabled only when its tables and joins are approved; its columns are the
+# template's columns that the dataset approves (Channel is the label the catalog's cross-fact rule requires).
+SALES_CONCEPT = "SalesOrderLine"
+RELATION_TEMPLATES = {
+    "product": {"concept": "Product", "tables": ["DimProduct"], "joins": [], "keys": ["ProductKey"],
+                "columns": ["ProductKey", "ProductAlternateKey", "EnglishProductName", "Color", "ModelName",
+                            "ProductLine", "Class", "Style", "Size", "SafetyStockLevel", "ReorderPoint",
+                            "FinishedGoodsFlag", "Status", "StartDate", "EndDate"],
+                "description": "One row per warehouse product record (ProductKey). A product code can have several "
+                               "versioned rows."},
+    "date_dim": {"concept": "Date", "tables": ["DimDate"], "joins": [], "keys": ["DateKey"],
+                 "columns": ["DateKey", "FullDateAlternateKey", "CalendarYear", "CalendarQuarter", "MonthNumberOfYear",
+                             "EnglishMonthName", "DayNumberOfMonth", "FiscalYear", "FiscalQuarter"],
+                 "description": "One row per calendar day in the approved period."},
+    # tables/joins of the sales relation come from the approved channels (one sales fact each)
+    "sales_order_line": {"concept": SALES_CONCEPT, "tables": [], "joins": [], "keys": ["ProductKey", "OrderDateKey"],
+                         "columns": ["Channel", "ProductKey", "OrderDateKey", "OrderDate", "SalesOrderNumber",
+                                     "SalesOrderLineNumber", "OrderQuantity", "CurrencyKey", "SalesAmount",
+                                     "TotalProductCost"],
+                         "description": "One row per sales order line in the approved order period for the approved "
+                                        "channels ({channels}), combined with UNION ALL and labelled in Channel. "
+                                        "Join to product on ProductKey."},
+    "inventory_snapshot": {"concept": "InventoryPosition", "tables": ["FactProductInventory"],
+                           "joins": ["FK_FactProductInventory_DimProduct", "FK_FactProductInventory_DimDate"],
+                           "keys": ["ProductKey", "DateKey"],
+                           "columns": ["ProductKey", "DateKey", "MovementDate", "UnitsBalance"],
+                           "description": "Exactly one stock record per product on the approved stock date "
+                                          "(UnitsBalance can be zero or negative). Products without a record are "
+                                          "absent. Join to product on ProductKey."},
+    "inventory_movement": {"concept": "InventoryPosition", "tables": ["FactProductInventory"],
+                           "joins": ["FK_FactProductInventory_DimProduct", "FK_FactProductInventory_DimDate"],
+                           "keys": ["ProductKey", "DateKey"],
+                           "columns": ["ProductKey", "DateKey", "MovementDate", "UnitsIn", "UnitsOut", "UnitsBalance"],
+                           "description": "Daily stock records per product from the period start to the stock date. "
+                                          "Join to product on ProductKey."},
+}
+SALES_FACT_JOINS = ("FK_{fact}_DimProduct", "FK_{fact}_DimDate")   # product and order-date role for each sales fact
 
-FIELDS = {
-    "mql_id": "Lead ID (one row per qualified lead).",
-    "first_contact_date": "Lead first-contact date, YYYY-MM-DD.",
-    "lead_source": "Acquisition source/channel of the lead (e.g. paid_search, organic_search). Missing origins are 'unknown'.",
-    "signed_up_60d": "1 if the lead has a recorded win from day 0 through day 60 after first contact, else 0. Lead grain.",
-    "days_to_signup": "Days from first contact to win (NULL when no deal).",
-    "won_date": "Deal win timestamp (NULL when no deal).",
-    "is_signed_seller": "1 if this lead is the credited (attributed) deal for a signed seller in this cohort, else 0. Seller grain: SUM gives signed sellers.",
-    "seller_id": "Seller ID for attributed signed sellers, else NULL.",
-    "business_segment": "Seller business segment for attributed signed sellers, else NULL (unsigned leads have no reliable segment).",
-    "activated_30d": "1 if the attributed seller has a delivered order placed within 30 days after signing, else 0.",
-    "first_sale_date": "Purchase timestamp of the first qualifying (delivered) order, else NULL.",
-    "days_to_first_sale": "Days from signing to first qualifying order, else NULL.",
+# Report templates: enabled for a dataset only if the dataset lists the type AND approves everything it needs.
+REPORT_TEMPLATES = {
+    "stock_review": {
+        "label": "stock review",
+        "description": "Products to review: sales pace in the order period against the stock balance on the stock "
+                       "date (days of cover), with zero and negative balances flagged separately.",
+        "relations": {"product": ["ProductKey", "ProductAlternateKey", "EnglishProductName"],
+                      "sales_order_line": ["Channel", "ProductKey", "SalesOrderNumber", "OrderQuantity"],
+                      "inventory_snapshot": ["ProductKey", "UnitsBalance"]},
+        "metrics": ["units_ordered", "order_count", "stock_on_hand", "days_of_stock_cover"],
+        "followup": {"relations": {"inventory_movement": ["ProductKey", "UnitsIn", "UnitsOut", "UnitsBalance"]},
+                     "metrics": ["inventory_units_in", "inventory_units_out"]},
+    },
+    "gross_margin": {
+        "label": "gross margin",
+        "description": "Gross margin % by product for sales recorded in USD in the order period, ranked highest first.",
+        "relations": {"product": ["ProductKey", "ProductAlternateKey", "EnglishProductName"],
+                      "sales_order_line": ["ProductKey", "CurrencyKey", "SalesAmount", "TotalProductCost"]},
+        "metrics": ["gross_margin_pct"],
+    },
+    "sales_by_product": {
+        "label": "sales by product",
+        "description": "Units ordered, orders and order lines by product and channel for the order period.",
+        "relations": {"product": ["ProductKey", "ProductAlternateKey", "EnglishProductName"],
+                      "sales_order_line": ["Channel", "ProductKey", "SalesOrderNumber", "OrderQuantity"]},
+        "metrics": ["units_ordered", "order_count", "sales_line_count"],
+    },
 }
 
-METRICS = {
-    "qualified_leads": "COUNT(*) — distinct qualified leads (mql_id) first contacted in the cohort window [start, end).",
-    "signups_60d": "SUM(signed_up_60d) — leads with a recorded win from day 0 through day 60 after first contact.",
-    "signup_rate": "signups_60d / qualified_leads (all qualified leads in the cohort/source are the denominator).",
-    "signed_sellers": "SUM(is_signed_seller) — distinct sellers credited to their earliest qualifying win in the whole cohort "
-                      "(ties: first contact date, then mql_id); source filters apply after attribution.",
-    "activated_sellers": "SUM(activated_30d) — signed sellers whose earliest order placed at/after signing and within 30 days "
-                         "was ultimately delivered (purchase time defines the window).",
-    "activation_rate": "activated_sellers / signed_sellers (signed sellers with no observed order stay in the denominator).",
-}
 
-# Plain-English definitions, used to answer "how was this calculated?" without a model or a query.
-METRIC_EXPLANATIONS = {
-    "qualified_leads": "**Qualified leads** count the distinct marketing-qualified leads whose first contact falls in the "
-                       "chosen period.",
-    "signup_rate": "**Signup rate** = leads with a recorded deal win within 0–60 days of first contact ÷ all qualified "
-                   "leads in the cohort.",
-    "signed_sellers": "**Signed sellers** are distinct sellers, each credited to their earliest qualifying win in the "
-                      "whole cohort. Source filters apply after this attribution.",
-    "activation_rate": "**Activation rate** = signed sellers whose first delivered order was placed within 30 days of "
-                       "signing ÷ all signed sellers. Sellers with no observed order stay in the denominator.",
-}
+def _relations_for(s: dict) -> dict:
+    """relation -> {concept, source, columns, description} for the approved scope."""
+    approved_joins = {j["id"] for j in s["joins"]}
+    out = {}
+    for rel, t in RELATION_TEMPLATES.items():
+        if rel == "sales_order_line":
+            facts = [f for f in s["channels"].values()
+                     if all(j.format(fact=f) in approved_joins for j in SALES_FACT_JOINS)]
+            if not facts:
+                continue
+            common = set.intersection(*(set(s["tables"][f]) for f in facts))
+            cols = ["Channel"] + [c for c in t["columns"][1:] if c in common]
+            src = "+".join(facts)
+            desc = t["description"].format(channels=", ".join(ch for ch, f in s["channels"].items() if f in facts))
+        else:
+            if not all(tb in s["tables"] for tb in t["tables"]) or not all(j in approved_joins for j in t["joins"]):
+                continue
+            cols = [c for c in t["columns"] if c in s["tables"][t["tables"][0]]]
+            src, desc = t["tables"][0], t["description"]
+        if all(k in cols for k in t["keys"]):
+            out[rel] = {"concept": t["concept"], "source": src, "columns": cols, "description": desc}
+    return out
 
-# Reporting questions these data cannot answer: what is missing, and the closest supported alternative.
-UNSUPPORTED = {
-    "cost": {"topic": "profit, margin, return on investment or marketing spend",
-             "needs": "cost or spend data",
-             "offer": "compare channels by 60-day signup rate or 30-day activation rate"},
-    "revenue": {"topic": "revenue or order value",
-                "needs": "order values, which are not in the reporting layer",
-                "offer": "count activated sellers (a first delivered order within 30 days of signing) by channel"},
-    "customer": {"topic": "customers, reviews or delivery performance",
-                 "needs": "customer, review and delivery data, which are not in this reporting catalog",
-                 "offer": "report the seller funnel (leads, signups and activation) by lead source"},
-}
+
+def _template_ok(tpl: dict, rels: dict, metrics: dict) -> list[str]:
+    missing = [f"relation {r}" for r, cols in tpl["relations"].items() if r not in rels] + \
+              [f"{r}.{c}" for r, cols in tpl["relations"].items() if r in rels for c in cols
+               if c not in rels[r]["columns"]] + \
+              [f"metric {m}" for m in tpl["metrics"] if m not in metrics]
+    return missing
+
+
+@lru_cache(maxsize=16)
+def _effective(dataset_id: str, tag: str) -> dict:
+    s = datasets.scope(dataset_id)
+    rels = _relations_for(s)
+    channels = [ch for ch, f in s["channels"].items() if "sales_order_line" in rels
+                and f in rels["sales_order_line"]["source"].split("+")]
+    reports, problems = {}, []
+    for rt in s["report_types"]:
+        tpl = REPORT_TEMPLATES.get(rt)
+        if not tpl:
+            problems.append(f"report type {rt} is not known to the {s['engine']} engine")
+            continue
+        missing = _template_ok(tpl, rels, s["metrics"])
+        if missing:
+            problems.append(f"report type {rt} needs {', '.join(missing)}, which this dataset does not approve")
+            continue
+        fu = tpl.get("followup")
+        reports[rt] = {**tpl, "followup_enabled": bool(fu) and not _template_ok(fu, rels, s["metrics"])}
+    if problems:
+        raise DatasetConfigError("; ".join(problems))
+    allowed = {r: set(v["columns"]) for r, v in rels.items()}
+    return {**s, "relations": rels, "report_templates": reports, "channel_list": channels, "allowed": allowed,
+            "version_tag": tag}
+
+
+def effective(dataset_id: str) -> dict:
+    """The dataset's approved scope plus the relations and report types it enables. Raises DatasetConfigError."""
+    return _effective(dataset_id, datasets.version_tag(dataset_id))
+
+
+def used_columns(dataset_id: str) -> set[tuple[str, str]]:
+    """(source table, source column) pairs the dataset's relations read: shown in the mapping preview."""
+    out = set()
+    for r in effective(dataset_id)["relations"].values():
+        for t in r["source"].split("+"):
+            out |= {(t, c) for c in r["columns"] if c != "Channel"}
+    return out
+
+
+def field_docs(dataset_id: str) -> dict:
+    """relation -> {column: business meaning}, from the catalog (original headers kept)."""
+    from . import catalog
+    e = effective(dataset_id)
+    docs = {}
+    for rel, r in e["relations"].items():
+        t = r["source"].split("+")[0]
+        docs[rel] = {c: (f"Sales channel label added when combining the sales facts: {' or '.join(e['channel_list'])}."
+                         if c == "Channel" else catalog.column(t, c, e["catalog_path"])["label"]) for c in r["columns"]}
+    return docs
+
+
+def channel_unit_columns(channels: list[str]) -> list[str]:
+    """Per-channel unit columns of the sales result tables, one per approved channel (e.g. internet_units)."""
+    return [f"{c.lower()}_units" for c in channels]
+
+
+def margin_currency(dataset_id: str) -> dict:
+    """The catalog's currency filter for Gross margin % (e.g. CurrencyKey 100 = USD), as approved for the dataset."""
+    return effective(dataset_id)["metrics"]["gross_margin_pct"]["currency_filter"]
+
+
+def cover_definition(channels: list[str]) -> str:
+    return ("**Estimated days of stock cover** = positive closing UnitsBalance on the stock date ÷ average daily units "
+            f"ordered ({' + '.join(channels)}, every calendar day of the order period counted). Zero balances are "
+            "flagged as zero recorded stock, negative balances as stock reconciliation exceptions, and products "
+            "without a stock record as unknown inventory; none of these get a cover figure.")
+
 
 ALLOWED_FUNCTIONS = {
     "count", "sum", "avg", "min", "max", "total", "round", "coalesce", "ifnull", "nullif", "iif",
     "abs", "lower", "upper", "substr", "substring", "length", "trim", "date", "datetime", "strftime",
     "julianday", "printf", "cast", "instr", "replace", "group_concat",
 }
-FORBIDDEN_TOKENS = re.compile(r"\b(pragma|attach|detach|insert|update|delete|drop|create|alter|replace\s+into|vacuum|reindex)\b", re.I)
+FORBIDDEN_TOKENS = re.compile(r"\b(pragma|attach|detach|insert|update|delete|drop|create|alter|replace\s+into|vacuum|"
+                              r"reindex)\b", re.I)
 
 
-# ---------- trusted cohort SQL ----------
+def date_key(iso: str) -> int:
+    return int(iso.replace("-", ""))
 
-def _cohort_sql(n_sources: int) -> str:
-    src_filter = ""
-    if n_sources:
-        src_filter = "WHERE c.lead_source IN (" + ",".join("?" * n_sources) + ")"
-    aw = config.ACTIVATION_WINDOW_DAYS
-    return f"""
-    CREATE TEMP TABLE {RELATION} AS
-    WITH cohort AS (
-        SELECT * FROM main.lead_base WHERE first_contact_date >= ? AND first_contact_date < ?
-    ),
-    attr AS (   -- attribution across the WHOLE approved date cohort, before any source filter
-        SELECT mql_id, seller_id, won_date,
-               ROW_NUMBER() OVER (PARTITION BY seller_id ORDER BY won_date, first_contact_date, mql_id) AS rn
-        FROM cohort WHERE signed_up_60d = 1 AND seller_id IS NOT NULL
-    ),
-    credited AS (SELECT mql_id, seller_id, won_date FROM attr WHERE rn = 1),
-    first_sale AS (
-        SELECT cr.mql_id, MIN(so.purchase_ts) AS first_sale_ts
-        FROM credited cr
-        JOIN main.seller_orders so
-          ON so.seller_id = cr.seller_id
-         AND so.order_status = 'delivered'
-         AND so.purchase_ts >= cr.won_date
-         AND so.purchase_ts <= datetime(cr.won_date, '+{aw} days')
-        GROUP BY cr.mql_id
-    )
-    SELECT c.mql_id, c.first_contact_date, c.lead_source, c.signed_up_60d, c.days_to_signup, c.won_date,
-           CASE WHEN cr.mql_id IS NOT NULL THEN 1 ELSE 0 END AS is_signed_seller,
-           cr.seller_id AS seller_id,
-           CASE WHEN cr.mql_id IS NOT NULL THEN c.business_segment_raw END AS business_segment,
-           CASE WHEN fs.first_sale_ts IS NOT NULL THEN 1 ELSE 0 END AS activated_30d,
-           fs.first_sale_ts AS first_sale_date,
-           CAST(julianday(fs.first_sale_ts) - julianday(cr.won_date) AS INTEGER) AS days_to_first_sale
-    FROM cohort c
-    LEFT JOIN credited cr ON cr.mql_id = c.mql_id
-    LEFT JOIN first_sale fs ON fs.mql_id = c.mql_id
-    {src_filter}
-    """
+
+# ---------- trusted relation SQL ----------
+
+def _relation_sql(e: dict, period_start: str, period_end: str, as_of: str, channels: list[str],
+                  products: list[int]) -> list[tuple[str, list]]:
+    """CREATE TEMP TABLE statements (with bound parameters) for one approved scope: approved relations only."""
+    ps, pe, ao = date_key(period_start), date_key(period_end), date_key(as_of)
+    pf = (" AND ProductKey IN (" + ",".join("?" * len(products)) + ")") if products else ""
+    rels, stmts = e["relations"], []
+    if "product" in rels:
+        cols = ", ".join(rels["product"]["columns"])
+        stmts.append((f"CREATE TEMP TABLE product AS SELECT {cols} FROM main.DimProduct WHERE 1=1{pf}", [*products]))
+    if "date_dim" in rels:
+        cols = ", ".join(rels["date_dim"]["columns"])
+        stmts.append((f"CREATE TEMP TABLE date_dim AS SELECT {cols} FROM main.DimDate "
+                      f"WHERE DateKey >= ? AND DateKey <= ?", [ps, max(ao, pe - 1)]))
+    if "sales_order_line" in rels:
+        cols = ", ".join(rels["sales_order_line"]["columns"][1:])
+        parts, params = [], []
+        for ch in channels or e["channel_list"]:
+            parts.append(f"SELECT '{ch}' AS Channel, {cols} FROM main.{e['channels'][ch]} "
+                         f"WHERE OrderDateKey >= ? AND OrderDateKey < ?{pf}")
+            params += [ps, pe, *products]
+        stmts.append(("CREATE TEMP TABLE sales_order_line AS " + " UNION ALL ".join(parts), params))
+    if "inventory_snapshot" in rels:
+        cols = ", ".join(rels["inventory_snapshot"]["columns"])
+        stmts.append((f"CREATE TEMP TABLE inventory_snapshot AS SELECT {cols} FROM main.FactProductInventory "
+                      f"WHERE DateKey = ?{pf}", [ao, *products]))
+    if "inventory_movement" in rels:
+        cols = ", ".join(rels["inventory_movement"]["columns"])
+        stmts.append((f"CREATE TEMP TABLE inventory_movement AS SELECT {cols} FROM main.FactProductInventory "
+                      f"WHERE DateKey >= ? AND DateKey <= ?{pf}", [ps, ao, *products]))
+    return stmts
 
 
 # ---------- metadata ----------
 
 @lru_cache(maxsize=1)
-def _meta(db_path: str) -> dict:
+def _meta(db_path: str, mtime: float) -> dict:
     con = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
     meta = {k: json.loads(v) for k, v in con.execute("SELECT key, value FROM report_meta")}
     con.close()
@@ -128,69 +255,117 @@ def _meta(db_path: str) -> dict:
 
 
 def meta() -> dict:
-    return _meta(str(config.DB_PATH))
+    return _meta(str(config.DB_PATH), config.DB_PATH.stat().st_mtime)
 
 
-def coverage_warnings(start: str, end: str) -> list[str]:
-    """Check that the data can support the requested cohort window [start, end)."""
-    m = meta()
-    s, e = dt.date.fromisoformat(start), dt.date.fromisoformat(end)
+def coverage(dataset_id: str) -> dict:
+    """Date coverage of the approved facts only: order dates per approved channel, stock dates if inventory is in."""
+    e, m = effective(dataset_id), meta()
+    return {"orders": {ch: {"from": m[f"{ch.lower()}_orders_from"], "to": m[f"{ch.lower()}_orders_to"]}
+                       for ch in e["channel_list"]},
+            "inventory": ({"from": m["inventory_from"], "to": m["inventory_to"]}
+                          if "inventory_snapshot" in e["relations"] else None)}
+
+
+def uses_inventory(report_type: str | None) -> bool:
+    return bool(report_type) and "inventory_snapshot" in REPORT_TEMPLATES.get(report_type, {}).get("relations", {})
+
+
+def coverage_warnings(dataset_id: str, period_start: str, period_end: str, as_of: str,
+                      channels: list[str] | None = None, report_type: str | None = None) -> list[str]:
+    """What the approved data can and cannot support for this scope."""
+    cov = coverage(dataset_id)
+    s, e, a = dt.date.fromisoformat(period_start), dt.date.fromisoformat(period_end), dt.date.fromisoformat(as_of)
     last = e - dt.timedelta(days=1)
     out = []
-    lmin, lmax = dt.date.fromisoformat(m["lead_first_contact_min"]), dt.date.fromisoformat(m["lead_first_contact_max"])
     if e <= s:
-        out.append("The date range is empty.")
-    if s < lmin or last > lmax:
-        out.append(f"Lead data only cover first contacts from {lmin} to {lmax}; the requested window is partly outside that.")
-    win_end = last + dt.timedelta(days=config.SIGNUP_WINDOW_DAYS)
-    if win_end > dt.date.fromisoformat(m["won_date_max"]):
-        out.append(f"The 60-day signup window runs to {win_end}, past the last recorded win ({m['won_date_max']}).")
-    act_end = win_end + dt.timedelta(days=config.ACTIVATION_WINDOW_DAYS)
-    if act_end > dt.date.fromisoformat(m["order_dense_coverage_end"]):
-        out.append(f"The 30-day first-sale window can run to {act_end}, past dense order coverage "
-                   f"(ends {m['order_dense_coverage_end']}); activation may be understated.")
+        out.append("The order period is empty.")
+    for ch in channels or list(cov["orders"]):
+        if ch not in cov["orders"]:
+            continue
+        lo, hi = (dt.date.fromisoformat(cov["orders"][ch][k]) for k in ("from", "to"))
+        if s < lo or last > hi:
+            out.append(f"{ch} orders are recorded from {lo} to {hi}; the order period is partly outside that, so "
+                       f"its sales pace may be understated.")
+    if cov["inventory"] and (report_type is None or uses_inventory(report_type)):
+        ilo, ihi = (dt.date.fromisoformat(cov["inventory"][k]) for k in ("from", "to"))
+        if not ilo <= a <= ihi:
+            out.append(f"Stock records cover {ilo} to {ihi}; there is no stock record on {a}, so every product's "
+                       f"inventory is unknown.")
+        if a != last:
+            out.append(f"The stock date ({a}) is not the last day of the order period ({last}).")
     return out
 
 
-def get_reporting_catalog() -> dict:
-    m = meta()
+def _join_text(j: dict) -> str:
+    return f"{j['from_table']}.{j['from_column']} → {j['to_table']}.{j['to_column']} ({j['role']}, {j['cardinality']})"
+
+
+def get_reporting_catalog(dataset_id: str) -> dict:
+    """The approved scope as the agents see it: only what the dataset configuration approves, plus the names of what
+    stays outside it (so a request for it can be explained, never queried)."""
+    e, m = effective(dataset_id), meta()
+    cov = coverage(dataset_id)
+    chans = e["channel_list"]
+    metrics = e["metrics"]
+    ext = {}
+    for role, x in e["external_dimensions"].items():
+        joins = [j for j in e["catalog_joins"] if j["id"] in x["joins"]]
+        ext[role] = {"table": x["table"], "terms": e["vocabulary"].get("external_dimensions", {}).get(role, []),
+                     "joins": [{"id": j["id"], "from_table": j["from_table"], "availability": j["availability"]}
+                               for j in joins]}
+    unsupported = {k: {**v, "kind": "topic"} for k, v in e["unsupported_topics"].items()}
+    for mid, v in e["unapproved_metrics"].items():
+        unsupported[f"metric:{mid}"] = {"kind": "metric", "metric": mid, "topic": v["label"].lower(),
+                                        "terms": v.get("terms", []),
+                                        "needs": v.get("needs") or "approval of this metric in the dataset configuration",
+                                        "offer": v.get("offer", ""), "concepts": v["concepts"]}
+    explanations = {k: f"**{v['label']}**: {v['definition']}" for k, v in metrics.items()}
+    if "days_of_stock_cover" in explanations:
+        explanations["days_of_stock_cover"] = cover_definition(chans)
+    notes = [r for r in e["cross_fact_rules"]
+             if not (re.search(r"\binventory|\bstock", r, re.I) and "inventory_snapshot" not in e["relations"])]
+    if cov["inventory"]:
+        notes += ["Inventory UnitsOut is a stock movement, not the same thing as units ordered.",
+                  f"{m['negative_stock_rows']:,} daily stock records are negative and {m['zero_stock_rows']:,} are "
+                  f"zero; they are flagged, never treated as stock cover."]
+    notes.append(f"DimProduct has {m['repeated_product_codes']} product codes with more than one versioned product "
+                 f"record.")
     return {
-        "relation": RELATION,
-        "grain": "one row per qualified lead in the approved cohort (source filter already applied)",
-        "fields": FIELDS,
-        "metrics": METRICS,
-        "supported_filters": {
-            "cohort_start": "inclusive first-contact date, YYYY-MM-DD",
-            "cohort_end": "exclusive first-contact date, YYYY-MM-DD",
-            "sources": m["lead_sources"],
-        },
-        "supported_groupings": ["lead_source", "business_segment (signed sellers only)", "first_contact month"],
-        "business_segments": m["business_segments"],
-        "coverage": {k: m[k] for k in (
-            "lead_first_contact_min", "lead_first_contact_max", "won_date_min", "won_date_max",
-            "order_purchase_min", "order_dense_coverage_end", "deal_count", "deal_sellers",
-            "deal_sellers_with_any_order", "leads_missing_source", "repeated_seller_ids_in_deals",
-            "deals_won_before_first_contact")},
-        # Scope allowlist: the only things NoCodeAnalytics does. The coordinator classifies every turn against it.
-        "datasets": [
-            {"name": "Olist seller funnel", "source": "Kaggle olistbr/marketing-funnel-olist and "
-                                                     "olistbr/brazilian-ecommerce",
-             "contents": "qualified marketing leads, closed deals and seller orders"},
-        ],
-        "dimensions": ["lead source (channel)", "seller business segment (one approved drill-down)",
-                       "first-contact period (cohort)"],
+        "catalog": {**datasets.identity(dataset_id), "version_tag": e["version_tag"]},
+        "dataset": {"id": dataset_id, "label": e["label"], "description": e["description"], "examples": e["examples"]},
+        "concepts": {k: {"label": v["label"], "definition": v["definition"], "grain": v["grain"]}
+                     for k, v in e["concepts"].items()},
+        "relations": {r: {"concept": v["concept"], "source": v["source"], "description": v["description"],
+                          "fields": f} for r, (v, f) in ((r, (e["relations"][r], f))
+                                                         for r, f in field_docs(dataset_id).items())},
+        "metrics": {k: {"label": v["label"], "definition": v["definition"], "can_group_by": v.get("can_group_by", []),
+                        "concepts": v["concepts"],
+                        **({"currency_filter": v["currency_filter"]} if v.get("currency_filter") else {})}
+                    for k, v in metrics.items()},
+        "metric_explanations": explanations,
+        "report_types": {k: v["description"] for k, v in e["report_templates"].items()},
+        "followup_enabled": {k: v["followup_enabled"] for k, v in e["report_templates"].items()},
+        "joins": {"approved": [{"id": j["id"], "meaning": _join_text(j)} for j in e["joins"]],
+                  "documented_only": [{"id": j["id"], "meaning": _join_text(j)} for j in e["documented_only_joins"]],
+                  "outside_scope": sorted({x["table"] for x in ext.values()})},
+        "external_dimensions": ext,
+        "channels": chans,
+        "supported_filters": {"order_period": "inclusive start, exclusive end, by order date (OrderDateKey)",
+                              **({"as_of_date": "stock date (FactProductInventory.DateKey)"} if cov["inventory"] else {}),
+                              "channels": chans},
+        "coverage": cov,
+        "vocabulary": e["vocabulary"],
+        "concept_terms": e["concept_terms"],
+        "unapproved_concepts": {k: {"label": v["label"], "terms": v["terms"]} for k, v in e["unapproved_concepts"].items()},
+        "dimensions": ["product"] + ([f"channel ({' or '.join(chans)})"] if len(chans) > 1 else []) +
+                      ["order date"] + (["stock date"] if cov["inventory"] else []),
         "exports": ["browser dashboard with charts", "PDF report", "CSV of the result tables",
-                    "ZIP of result tables with an optional, labelled seller detail extract"],
+                    "ZIP of result tables with a labelled, filtered review list"],
         "controls": ["answer a clarifying question", "revise the plan", "cancel the plan",
                      "approve the plan with the Run report button", "ask how a report metric was calculated"],
-        "metric_explanations": METRIC_EXPLANATIONS,
-        "unsupported": UNSUPPORTED,
-        "notes": [
-            "Data are historical and sampled. A missing qualifying order means no activation observed in these data.",
-            f"Only {m['deal_sellers_with_any_order']} of {m['deal_sellers']} signed sellers appear in the order sample at all.",
-            f"{m['leads_missing_source']} leads have no recorded origin; they are grouped with the dataset's own 'unknown' origin.",
-            "Profitability and return on marketing spend need cost data that is not available.",
-        ],
+        "unsupported": unsupported,
+        "notes": notes,
     }
 
 
@@ -200,16 +375,18 @@ class QueryRejected(Exception):
     pass
 
 
-def _authorizer(action, arg1, arg2, dbname, source):
-    if action == sqlite3.SQLITE_SELECT:
-        return sqlite3.SQLITE_OK
-    if action == sqlite3.SQLITE_READ:
-        if arg1 == RELATION and (arg2 in FIELDS or arg2 == ""):
+def _make_authorizer(allowed: dict[str, set[str]]):
+    def _authorizer(action, arg1, arg2, dbname, source):
+        if action == sqlite3.SQLITE_SELECT:
             return sqlite3.SQLITE_OK
+        if action == sqlite3.SQLITE_READ:
+            if arg1 in allowed and (arg2 in allowed[arg1] or arg2 == ""):
+                return sqlite3.SQLITE_OK
+            return sqlite3.SQLITE_DENY
+        if action == sqlite3.SQLITE_FUNCTION:
+            return sqlite3.SQLITE_OK if (arg2 or "").lower() in ALLOWED_FUNCTIONS else sqlite3.SQLITE_DENY
         return sqlite3.SQLITE_DENY
-    if action == sqlite3.SQLITE_FUNCTION:
-        return sqlite3.SQLITE_OK if (arg2 or "").lower() in ALLOWED_FUNCTIONS else sqlite3.SQLITE_DENY
-    return sqlite3.SQLITE_DENY
+    return _authorizer
 
 
 def validate_sql_text(sql: str) -> str:
@@ -228,30 +405,79 @@ def validate_sql_text(sql: str) -> str:
     return s
 
 
-def run_readonly_query(sql: str, cohort_start: str, cohort_end: str, sources: list[str] | None = None,
+_QCOL = r"(?:\w+\.)?\"?(\w+)\"?"
+
+
+def validate_joins(sql: str, key_groups: dict[str, set[str]]) -> None:
+    """Joins may only equate columns that an approved catalog join connects (e.g. ProductKey = ProductKey, or an
+    order-date key with a date key). Comma, CROSS and NATURAL joins and joins without a condition are rejected."""
+    s = re.sub(r"'[^']*'", "''", sql)    # string literals cannot hide join syntax
+    if re.search(r"\b(cross|natural)\s+join\b", s, re.I):
+        raise QueryRejected("CROSS and NATURAL joins are not allowed; join on an approved key.")
+    if re.search(r"\bfrom\s+[\w\"]+(?:\s+(?:as\s+)?(?!where|join|left|inner|group|order|limit|on|union)\w+)?\s*,", s, re.I):
+        raise QueryRejected("Comma joins are not allowed; use JOIN ... ON an approved key.")
+    joins = len(re.findall(r"\bjoin\b", s, re.I))
+    conds = len(re.findall(r"\b(on|using)\b", s, re.I))
+    if conds < joins:
+        raise QueryRejected("Every JOIN needs an ON condition on an approved key.")
+    groups = list(key_groups.values())
+    same = lambda a, b: any(a in g and b in g for g in groups)  # noqa: E731
+    for using in re.findall(r"\busing\s*\(([^)]*)\)", s, re.I):
+        for c in (x.strip().strip('"') for x in using.split(",")):
+            if not same(c, c):
+                raise QueryRejected(f"USING ({c}) is not an approved join key.")
+    for on in re.findall(r"\bon\b(.*?)(?=\b(?:left|right|inner|outer|full|join|where|group|order|limit|union|having)\b|\)|$)",
+                         s, re.I | re.S):
+        for a, b in re.findall(rf"{_QCOL}\s*=\s*{_QCOL}", on):
+            if not same(a, b):
+                raise QueryRejected(f"The join condition {a} = {b} is not an approved catalog join.")
+
+
+def validate_scope(e: dict, period_start: str, period_end: str, as_of_date: str, channels: list | None,
+                   products: list | None) -> tuple[list[str], list[int]]:
+    s, en = dt.date.fromisoformat(period_start), dt.date.fromisoformat(period_end)
+    dt.date.fromisoformat(as_of_date)
+    if en <= s or (en - s).days > 400:
+        raise QueryRejected("The order period must be between 1 and 400 days.")
+    channels = list(channels or [])
+    bad = [c for c in channels if c not in e["channel_list"]]
+    if bad:
+        raise QueryRejected(f"Channel(s) {bad} are not approved in dataset {e['dataset_id']}. "
+                            f"Approved: {e['channel_list']}")
+    products = list(products or [])
+    if len(products) > 1000 or not all(isinstance(p, int) and not isinstance(p, bool) for p in products):
+        raise QueryRejected("Products must be a list of at most 1000 ProductKey integers.")
+    return channels, products
+
+
+def run_readonly_query(dataset_id: str, sql: str, period_start: str, period_end: str, as_of_date: str,
+                       channels: list[str] | None = None, products: list[int] | None = None,
                        row_cap: int | None = None) -> dict:
-    """Execute one validated SELECT over the approved cohort relation. Never raises; returns a controlled result."""
+    """Execute one validated SELECT over the dataset's approved relations. Never raises; returns a controlled result."""
     t0 = time.monotonic()
     row_cap = row_cap or config.QUERY_ROW_CAP
-    sources = list(sources or [])
-    base = {"ok": False, "sql": sql, "scope": {"cohort_start": cohort_start, "cohort_end": cohort_end, "sources": sources}}
+    base = {"ok": False, "sql": sql, "scope": {"dataset": dataset_id, "period_start": period_start,
+                                               "period_end": period_end, "as_of_date": as_of_date,
+                                               "channels": channels or [], "products": products or []}}
     try:
-        dt.date.fromisoformat(cohort_start), dt.date.fromisoformat(cohort_end)
-        known = set(meta()["lead_sources"])
-        bad = [x for x in sources if x not in known]
-        if bad:
-            raise QueryRejected(f"Unknown source value(s): {bad}. Valid: {sorted(known)}")
+        if not datasets.is_active(dataset_id):
+            raise QueryRejected(f"Dataset {dataset_id!r} is not activated (or its configuration or catalog changed "
+                                f"since review).")
+        e = effective(dataset_id)
+        channels, products = validate_scope(e, period_start, period_end, as_of_date, channels, products)
         clean = validate_sql_text(sql)
-    except (QueryRejected, ValueError) as e:
-        return {**base, "error": f"rejected: {e}", "elapsed_ms": int((time.monotonic() - t0) * 1000)}
+        validate_joins(clean, e["key_groups"])
+    except (QueryRejected, DatasetConfigError, ValueError, TypeError) as ex:
+        return {**base, "error": f"rejected: {ex}", "elapsed_ms": int((time.monotonic() - t0) * 1000)}
 
     con = sqlite3.connect(f"file:{config.DB_PATH}?mode=ro", uri=True, check_same_thread=False)
     try:
-        con.execute(_cohort_sql(len(sources)), [cohort_start, cohort_end, *sources])
+        for stmt, params in _relation_sql(e, period_start, period_end, as_of_date, channels, products):
+            con.execute(stmt, params)
         con.execute("PRAGMA query_only = ON")
         deadline = time.monotonic() + config.QUERY_DEADLINE_S
         con.set_progress_handler(lambda: 1 if time.monotonic() > deadline else 0, 10_000)
-        con.set_authorizer(_authorizer)
+        con.set_authorizer(_make_authorizer(e["allowed"]))
         cur = con.execute(clean)
         cols = [c[0] for c in cur.description]
         rows = cur.fetchmany(row_cap + 1)
@@ -259,51 +485,86 @@ def run_readonly_query(sql: str, cohort_start: str, cohort_end: str, sources: li
         rows = rows[:row_cap]
         return {**base, "ok": True, "sql": clean, "columns": cols, "rows": [list(r) for r in rows],
                 "row_count": len(rows), "truncated": truncated,
-                "warnings": coverage_warnings(cohort_start, cohort_end),
+                "warnings": coverage_warnings(dataset_id, period_start, period_end, as_of_date, channels),
                 "elapsed_ms": int((time.monotonic() - t0) * 1000)}
-    except sqlite3.DatabaseError as e:
-        msg = str(e)
+    except sqlite3.DatabaseError as ex:
+        msg = str(ex)
         if "interrupted" in msg:
             msg = f"query exceeded the {config.QUERY_DEADLINE_S:.0f}s deadline"
-        elif "not authorized" in msg or "prohibited" in msg:
-            msg = (f"not authorized: only the '{RELATION}' relation, its listed columns, and basic SQL functions "
-                   f"are available ({msg})")
+        elif "not authorized" in msg or "prohibited" in msg or "no such table" in msg:
+            msg = (f"not authorized: only the relations {sorted(e['relations'])}, their listed columns, and basic SQL "
+                   f"functions are available ({msg})")
         return {**base, "error": msg, "elapsed_ms": int((time.monotonic() - t0) * 1000)}
     finally:
         con.close()
 
 
-# ---------- reference (trusted) queries ----------
+# ---------- reference (trusted) queries, one column per approved channel ----------
 
-REF_BY_SOURCE = """
-SELECT lead_source,
-       COUNT(*) AS qualified_leads,
-       SUM(signed_up_60d) AS signups_60d,
-       SUM(is_signed_seller) AS signed_sellers,
-       SUM(activated_30d) AS activated_sellers
-FROM funnel
-GROUP BY lead_source
-ORDER BY qualified_leads DESC, lead_source
-"""
+def _channel_sums(channels: list[str], prefix: str = "") -> str:
+    return "".join(f"SUM(CASE WHEN {prefix}Channel = '{c}' THEN {prefix}OrderQuantity ELSE 0 END) AS {col},\n       "
+                   for c, col in zip(channels, channel_unit_columns(channels)))
 
-REF_BY_SEGMENT = """
-SELECT business_segment,
-       SUM(is_signed_seller) AS signed_sellers,
-       SUM(activated_30d) AS activated_sellers
-FROM funnel
-WHERE is_signed_seller = 1
-GROUP BY business_segment
-ORDER BY signed_sellers DESC, business_segment
-"""
 
-DETAIL_SELLERS = """
-SELECT seller_id, mql_id, lead_source, business_segment, first_contact_date, won_date,
-       days_to_signup, activated_30d, first_sale_date, days_to_first_sale
-FROM funnel
-WHERE is_signed_seller = 1 {extra}
-ORDER BY lead_source, won_date
+def ref_stock_review(channels: list[str]) -> str:
+    return f"""
+WITH sales AS (
+    SELECT ProductKey,
+       {_channel_sums(channels)}SUM(OrderQuantity) AS units_ordered,
+           COUNT(DISTINCT Channel || ':' || SalesOrderNumber) AS order_count,
+           SUM(CASE WHEN OrderQuantity IS NULL THEN 1 ELSE 0 END) AS lines_missing_quantity
+    FROM sales_order_line
+    GROUP BY ProductKey
+)
+SELECT s.ProductKey, p.ProductAlternateKey, p.EnglishProductName,
+       {''.join(f's.{c}, ' for c in channel_unit_columns(channels))}s.units_ordered, s.order_count, s.lines_missing_quantity,
+       i.UnitsBalance
+FROM sales s
+JOIN product p ON p.ProductKey = s.ProductKey
+LEFT JOIN inventory_snapshot i ON i.ProductKey = s.ProductKey
+ORDER BY s.ProductKey
 """
 
 
-def detail_sql(activated_only: bool) -> str:
-    return DETAIL_SELLERS.format(extra="AND activated_30d = 1" if activated_only else "")
+def ref_sales_by_product(channels: list[str]) -> str:
+    return f"""
+SELECT s.ProductKey, p.ProductAlternateKey, p.EnglishProductName,
+       {_channel_sums(channels, 's.')}SUM(s.OrderQuantity) AS units_ordered,
+       COUNT(DISTINCT s.Channel || ':' || s.SalesOrderNumber) AS order_count,
+       COUNT(*) AS line_count
+FROM sales_order_line s
+JOIN product p ON p.ProductKey = s.ProductKey
+GROUP BY s.ProductKey, p.ProductAlternateKey, p.EnglishProductName
+ORDER BY s.ProductKey
+"""
+
+
+def ref_gross_margin(currency_key: int) -> str:
+    """Gross margin % per product for one reporting currency; products with a nonpositive sales total excluded."""
+    return f"""
+SELECT s.ProductKey, p.ProductAlternateKey, p.EnglishProductName,
+       SUM(s.SalesAmount) AS sales_amount,
+       SUM(s.TotalProductCost) AS total_product_cost,
+       100.0 * (SUM(s.SalesAmount) - SUM(s.TotalProductCost)) / SUM(s.SalesAmount) AS gross_margin_pct,
+       COUNT(*) AS line_count
+FROM sales_order_line s
+JOIN product p ON p.ProductKey = s.ProductKey
+WHERE s.CurrencyKey = {int(currency_key)} AND s.SalesAmount IS NOT NULL AND s.TotalProductCost IS NOT NULL
+GROUP BY s.ProductKey, p.ProductAlternateKey, p.EnglishProductName
+HAVING SUM(s.SalesAmount) > 0
+ORDER BY gross_margin_pct DESC, s.ProductKey
+"""
+
+
+REF_STOCK_MOVEMENTS = """
+SELECT m.ProductKey, p.EnglishProductName,
+       COUNT(*) AS days_recorded,
+       SUM(m.UnitsIn) AS units_in,
+       SUM(m.UnitsOut) AS units_out,
+       MIN(m.UnitsBalance) AS lowest_balance,
+       MAX(m.UnitsBalance) AS highest_balance
+FROM inventory_movement m
+JOIN product p ON p.ProductKey = m.ProductKey
+GROUP BY m.ProductKey, p.EnglishProductName
+ORDER BY m.ProductKey
+"""

@@ -4,7 +4,8 @@ Everything here is plain code. It does not depend on a model's judgement or on L
 is one signal, and the checks below hold even when a model misses something or tracing is off or unreachable.
 
   screen_message()      narrow deterministic checks for prohibited actions, run before any agent or tool
-  approve()             binds an approval to one shown plan version (scope, metrics, exports, drill-down)
+  approve()             binds an approval to one shown plan version (dataset, dataset-and-catalog version, scope,
+                        flags, follow-up), only for the active dataset and only while its mapping review is active
   execution()           the only context in which report data can be read; check_tool_call() enforces it
   sign_call()/verify_call()  the MCP server re-checks that each data query passed this boundary
   unsafe_text()         instruction-like text in data values or model output is treated as data, never obeyed
@@ -143,6 +144,29 @@ class ApprovalRejected(Exception):
         self.category = category
 
 
+def _check_catalog(b: ReportBrief, active_dataset: str | None):
+    """Report data is read only for the dataset that is active now, through its activated configuration and catalog
+    version, and only the version the plan was built on. Switching datasets or changing either file needs a fresh
+    plan and a fresh approval."""
+    from . import datasets, reporting
+    if not active_dataset or b.dataset_id != active_dataset:
+        raise ApprovalRejected("dataset_changed", "This plan was made for another dataset. Please re-plan for the "
+                                                  "active dataset.")
+    try:
+        tag = datasets.version_tag(b.dataset_id)
+        enabled = reporting.effective(b.dataset_id)["report_templates"]
+    except datasets.DatasetConfigError as e:
+        raise ApprovalRejected("dataset_invalid", f"The dataset configuration is not valid: {e}") from None
+    if not datasets.is_active(b.dataset_id):
+        raise ApprovalRejected("catalog_not_activated",
+                               "This dataset has not been activated: review its mapping preview first.")
+    if b.catalog_version != tag:
+        raise ApprovalRejected("catalog_changed", "The dataset configuration or catalog changed since this plan was "
+                                                  "made. Please re-plan.")
+    if b.report_type not in enabled:
+        raise ApprovalRejected("outside_approved_scope", "This dataset does not approve that report type.")
+
+
 def plan_record(brief: dict, request_id: str, version: int) -> dict:
     """The plan as shown to the user: kept in server-side session state, never rebuilt from the browser."""
     b = ReportBrief(**brief)
@@ -166,7 +190,7 @@ class ApprovedPlan:
 
 
 def approve(shown: dict | None, current_brief: dict, clicked_fingerprint: str | None, request_id: str,
-            session_id: str, coverage: dict | None = None) -> ApprovedPlan:
+            session_id: str, active_dataset: str | None, catalog: dict | None = None) -> ApprovedPlan:
     """Approve exactly the plan version the user saw. Any mismatch needs a fresh plan and a fresh approval."""
     if not shown:
         raise ApprovalRejected("no_plan_shown", "There is no plan to approve yet.")
@@ -179,9 +203,11 @@ def approve(shown: dict | None, current_brief: dict, clicked_fingerprint: str | 
         raise ApprovalRejected("plan_changed", "The request changed since this plan was shown.")
     if shown["request_id"] != request_id:
         raise ApprovalRejected("other_request", "This plan belongs to a different request.")
-    if not (b.cohort_start and b.cohort_end and b.metrics) or b.detail_extract == "ask" or b.success_ambiguous:
+    if not (b.report_type and b.period_start and b.period_end and b.as_of_date) or \
+            (b.needs_stock_date() and not b.cover_threshold_days):
         raise ApprovalRejected("plan_incomplete", "The plan still has open questions.")
-    if coverage and open_questions(b, coverage):
+    _check_catalog(b, active_dataset)
+    if catalog and open_questions(b, catalog):
         raise ApprovalRejected("plan_incomplete", "The plan still has open questions.")
     return ApprovedPlan(plan_id=shown["plan_id"], version=shown["version"], request_id=request_id,
                         session_id=session_id, fingerprint=shown["fingerprint"], brief=b.model_dump(),
@@ -198,8 +224,9 @@ class ToolCallRejected(Exception):
 
 
 ALLOWED_TOOLS = {
-    "get_reporting_catalog": set(),                                   # metadata only: allowed before approval
-    "run_readonly_query": {"sql", "cohort_start", "cohort_end", "sources"},  # report data: approved plan required
+    "get_reporting_catalog": {"dataset"},                             # metadata only: allowed before approval
+    "run_readonly_query": {"dataset", "sql", "period_start", "period_end", "as_of_date", "channels",
+                           "products"},                               # approved plan only
 }
 MAX_REFERENCE_PER_STEP = 1
 MAX_AGENT_ATTEMPTS_PER_STEP = 2   # one draft plus at most one repair
@@ -209,7 +236,7 @@ MAX_AGENT_ATTEMPTS_PER_STEP = 2   # one draft plus at most one repair
 class _Run:
     plan: ApprovedPlan
     counts: dict = field(default_factory=dict)
-    followup_candidate: str | None = None
+    followup_products: list[int] | None = None
 
 
 _active: contextvars.ContextVar = contextvars.ContextVar("nca_active_run", default=None)
@@ -221,10 +248,12 @@ def tool_secret() -> str:
 
 
 @contextmanager
-def execution(plan: ApprovedPlan):
-    """The only context in which report data may be read: one approved plan, for the duration of one run."""
+def execution(plan: ApprovedPlan, active_dataset: str | None):
+    """The only context in which report data may be read: one approved plan, for the duration of one run, while its
+    dataset is still the active one."""
     if ReportBrief(**plan.brief).fingerprint() != plan.fingerprint:
         raise ApprovalRejected("plan_integrity", "The approved plan does not match its fingerprint.")
+    _check_catalog(ReportBrief(**plan.brief), active_dataset)
     tok = _active.set(_Run(plan))
     try:
         yield
@@ -237,19 +266,20 @@ def active_plan() -> ApprovedPlan | None:
     return run.plan if run else None
 
 
-def register_followup(candidate: str):
-    """Code (not a model) calls this once when the approved drill-down rule is met by the returned data."""
+def register_followup(products: list[int]):
+    """Code (not a model) calls this once when the approved follow-up rule is met by the returned data."""
     run = _active.get()
     if run is None:
         raise ToolCallRejected("no_approved_plan", "No approved plan is running.")
     b = run.plan.as_brief()
     if not b.drilldown_planned():
-        raise ToolCallRejected("outside_approved_plan", "The approved plan has no drill-down.")
-    if b.sources and candidate not in b.sources:
-        raise ToolCallRejected("outside_approved_plan", "The drill-down channel is outside the approved sources.")
-    if run.followup_candidate not in (None, candidate):
-        raise ToolCallRejected("followup_limit", "Only one drill-down is allowed per approved plan.")
-    run.followup_candidate = candidate
+        raise ToolCallRejected("outside_approved_plan", "The approved plan has no follow-up.")
+    products = sorted(int(p) for p in products)
+    if not products or len(products) > config.FOLLOWUP_MAX_PRODUCTS:
+        raise ToolCallRejected("outside_approved_plan", "The follow-up product list is outside the approved rule.")
+    if run.followup_products not in (None, products):
+        raise ToolCallRejected("followup_limit", "Only one follow-up is allowed per approved plan.")
+    run.followup_products = products
 
 
 def _reject(category: str, message: str, **kw):
@@ -258,73 +288,82 @@ def _reject(category: str, message: str, **kw):
 
 def check_tool_call(name: str, args: dict, step: str | None = None, role: str | None = None) -> None:
     """Validate a tool call against the allowlist and the approved plan. Raises ToolCallRejected."""
-    from . import reporting, sql_agent  # local import: these modules are heavier and import this one indirectly
+    from . import sql_agent  # local import: these modules are heavier and import this one indirectly
 
     if name not in ALLOWED_TOOLS:
         _reject("unknown_tool", f"Tool {name!r} is not available.")
     extra = set(args) - ALLOWED_TOOLS[name]
     if extra:
         _reject("invalid_arguments", f"Unexpected arguments: {sorted(extra)}.")
+    if not isinstance(args.get("dataset"), str) or not args["dataset"]:
+        _reject("invalid_arguments", "A dataset id is required.")
     if name == "get_reporting_catalog":
         return
     run = _active.get()
     if run is None:
         _reject("no_approved_plan", "Reading report data requires an approved plan.")
-    sql, start, end, sources = args.get("sql"), args.get("cohort_start"), args.get("cohort_end"), args.get("sources")
+    sql, channels, products = args.get("sql"), args.get("channels"), args.get("products")
     if not isinstance(sql, str) or not sql.strip() or len(sql) > config.MAX_SQL_CHARS:
         _reject("invalid_arguments", "The query text is missing or too long.")
-    if not (isinstance(sources, list) and all(isinstance(x, str) for x in sources)):
-        _reject("invalid_arguments", "Sources must be a list of names.")
+    if not (isinstance(channels, list) and all(isinstance(x, str) for x in channels)):
+        _reject("invalid_arguments", "Channels must be a list of names.")
+    if not (isinstance(products, list) and all(isinstance(x, int) and not isinstance(x, bool) for x in products)):
+        _reject("invalid_arguments", "Products must be a list of ProductKey integers.")
     try:
-        dt.date.fromisoformat(start), dt.date.fromisoformat(end)
+        for k in ("period_start", "period_end", "as_of_date"):
+            dt.date.fromisoformat(args.get(k))
     except (TypeError, ValueError):
         _reject("invalid_arguments", "Dates must be YYYY-MM-DD.")
     b = run.plan.as_brief()
-    if (start, end) != (b.cohort_start, b.cohort_end):
+    if args["dataset"] != b.dataset_id:
+        _reject("outside_approved_plan", "The query's dataset differs from the approved plan.")
+    if (args["period_start"], args["period_end"], args["as_of_date"]) != (b.period_start, b.period_end, b.as_of_date):
         _reject("outside_approved_plan", "The query's dates differ from the approved plan.")
+    if sorted(channels) != sorted(b.channels):
+        _reject("outside_approved_plan", "The query's channels differ from the approved plan.")
     clean = " ".join(sql.split())
     same = lambda ref: clean == " ".join(ref.split())  # noqa: E731
 
     if step == "main":
-        if sorted(sources) != sorted(b.sources):
-            _reject("outside_approved_plan", "The query's sources differ from the approved plan.")
-        if role == "reference" and not same(sql_agent.QUERY_SPECS[b.spec_name()]["reference"]):
-            _reject("outside_approved_plan", "Not the trusted query for the approved metrics.")
+        if products:
+            _reject("outside_approved_plan", "The main query covers every product; no product filter was approved.")
+        if role == "reference" and not same(sql_agent.query_spec(b.spec_name(), _channels(b), b.dataset_id)["reference"]):
+            _reject("outside_approved_plan", "Not the trusted query for the approved report.")
     elif step == "drilldown":
         if not b.drilldown_planned():
-            _reject("outside_approved_plan", "The approved plan has no drill-down.")
-        if run.followup_candidate is None or sources != [run.followup_candidate]:
-            _reject("outside_approved_plan", "The drill-down is not the one the approved rule selected.")
-        if role == "reference" and not same(sql_agent.QUERY_SPECS["segment_activation"]["reference"]):
-            _reject("outside_approved_plan", "Not the trusted drill-down query.")
-    elif step == "detail":
-        if b.detail_extract not in ("activated_sellers", "all_signed_sellers"):
-            _reject("outside_approved_plan", "The approved plan has no seller detail extract.")
-        if sorted(sources) != sorted(b.sources) or role != "vetted" or \
-                not same(reporting.detail_sql(b.detail_extract == "activated_sellers")):
-            _reject("outside_approved_plan", "Not the vetted detail extract for the approved plan.")
+            _reject("outside_approved_plan", "The approved plan has no follow-up.")
+        if run.followup_products is None or sorted(products) != run.followup_products:
+            _reject("outside_approved_plan", "The follow-up is not the one the approved rule selected.")
+        if role == "reference" and not same(sql_agent.query_spec("stock_movements", _channels(b))["reference"]):
+            _reject("outside_approved_plan", "Not the trusted follow-up query.")
     else:
         _reject("outside_approved_plan", f"Unknown report step {step!r}.")
 
-    if role not in ("reference", "agent", "vetted"):
+    if role not in ("reference", "agent"):
         _reject("invalid_arguments", f"Unknown query role {role!r}.")
     key = (step, role)
-    limit = {"reference": MAX_REFERENCE_PER_STEP, "agent": MAX_AGENT_ATTEMPTS_PER_STEP, "vetted": 1}[role]
+    limit = {"reference": MAX_REFERENCE_PER_STEP, "agent": MAX_AGENT_ATTEMPTS_PER_STEP}[role]
     if run.counts.get(key, 0) >= limit:
         _reject("retry_limit" if role == "agent" else "query_limit",
                 f"The {step} step already used its {limit} allowed {role} quer{'y' if limit == 1 else 'ies'}.")
     run.counts[key] = run.counts.get(key, 0) + 1
 
 
+def _channels(b: ReportBrief) -> list[str]:
+    from . import reporting
+    return reporting.effective(b.dataset_id)["channel_list"]
+
+
 def _call_digest(plan_id: str, args: dict) -> bytes:
-    payload = {"plan_id": plan_id, "cohort_start": args.get("cohort_start"), "cohort_end": args.get("cohort_end"),
-               "sources": sorted(args.get("sources") or []),
+    payload = {"plan_id": plan_id, "dataset": args.get("dataset"), "period_start": args.get("period_start"), "period_end": args.get("period_end"),
+               "as_of_date": args.get("as_of_date"), "channels": sorted(args.get("channels") or []),
+               "products": sorted(int(p) for p in (args.get("products") or [])),
                "sql": hashlib.sha256(" ".join(str(args.get("sql", "")).split()).encode()).hexdigest()}
     return json.dumps(payload, sort_keys=True).encode()
 
 
 def sign_call(args: dict, secret: str | None = None) -> str:
-    """Approval token for one checked data query: binds plan, dates, sources and the exact SQL."""
+    """Approval token for one checked data query: binds plan, dataset, dates, channels, products and the exact SQL."""
     plan = active_plan()
     if plan is None:
         raise ToolCallRejected("no_approved_plan", "Reading report data requires an approved plan.")

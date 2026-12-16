@@ -1,10 +1,12 @@
 """PDF and data exports built only from the saved report bundle (no model calls, no queries).
 
 The download buttons call traced_pdf()/traced_data(), which first check that the bundle is an approved run of the
-same session (guardrails.check_export)."""
+same session (guardrails.check_export). Data files keep the catalog's original column headers; derived columns use
+lower-case names."""
 from __future__ import annotations
 
 import io
+import json
 import textwrap
 import zipfile
 
@@ -14,69 +16,98 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 from matplotlib.backends.backend_pdf import PdfPages  # noqa: E402
 
-from . import charts, guardrails, reporting, tracing  # noqa: E402
-from .metrics import fmt_rate  # noqa: E402
+from . import charts, guardrails, metrics, tracing  # noqa: E402
+from .metrics import STATUS_LABELS  # noqa: E402
 
-BRAND = "NoCodeAnalytics · Olist seller-funnel report"
+BRAND = "NoCodeAnalytics report"
+REVIEW_STATUSES = ("negative_balance", "zero_stock", "below_threshold", "no_stock_record")
 
 TABLE_FILES = {
-    "by_source": ("chart_data_by_lead_source.csv",
-                  "Counts and rates by lead source exactly as used in the charts (all leads/sellers, unfiltered)."),
-    "segment_drilldown": ("chart_data_segment_drilldown.csv",
-                          "Drill-down: signed sellers and activation by business segment for the flagged channel."),
-    "detail": ("detail_sellers.csv", "Seller detail extract."),
+    "stock_review": ("product_stock_review.csv",
+                     "Every product with order lines in the period, with units by channel, closing balance, days of "
+                     "cover and review status, exactly as used in the dashboard (unfiltered)."),
+    "products_to_review": ("FILTERED_products_to_review.csv",
+                           "FILTERED: only products flagged for review (negative balance, zero stock, positive stock "
+                           "below the cover threshold, or no stock record). A subset of product_stock_review.csv."),
+    "followup_movements": ("followup_negative_balance_movements.csv",
+                           "Follow-up: stock movements in the period for products with a negative balance."),
+    "gross_margin": ("gross_margin_by_product.csv",
+                     "Gross margin % by product for one reporting currency (see the PDF), ranked highest first, "
+                     "exactly as shown."),
+    "sales_by_product": ("units_ordered_by_product.csv",
+                         "Units ordered, orders and order lines by product and channel, exactly as shown."),
 }
 
 
-def table_filename(name: str, bundle: dict) -> tuple[str, str]:
-    fn, desc = TABLE_FILES[name]
-    if name == "segment_drilldown":
-        fn = f"chart_data_segment_drilldown_{bundle['followup']['candidate']}.csv"
-    if name == "detail":
-        if bundle["brief"]["detail_extract"] == "activated_sellers":
-            fn = "FILTERED_detail_activated_sellers_only.csv"
-            desc = ("FILTERED seller detail: activated sellers only, as requested. Not the basis of any rate; "
-                    "the rates use chart_data_by_lead_source.csv.")
-        else:
-            fn = "detail_all_signed_sellers.csv"
-            desc = "Seller detail: all signed (attributed) sellers in scope."
-    return fn, desc
+def table_filename(name: str) -> tuple[str, str]:
+    return TABLE_FILES[name]
 
 
-def _data_tables(bundle: dict) -> list[str]:
-    return [n for n in ("by_source", "segment_drilldown", "detail") if n in bundle["tables"]]
+def data_tables(bundle: dict) -> dict:
+    """The export tables, all taken from the bundle the dashboard shows. The filtered list is derived, never queried."""
+    t = bundle["tables"]
+    out = {}
+    if "stock_review" in t:
+        out["stock_review"] = t["stock_review"]
+        out["products_to_review"] = t["stock_review"][t["stock_review"]["review_status"].isin(REVIEW_STATUSES)]
+    for n in ("followup_movements", "sales_by_product", "gross_margin"):
+        if n in t:
+            out[n] = t[n]
+    return out
 
 
 def data_file(bundle: dict) -> tuple[str, str]:
     """(file name, mime) of the data download, without building it."""
-    names = _data_tables(bundle)
+    names = list(data_tables(bundle))
     if len(names) == 1:
-        return table_filename(names[0], bundle)[0], "text/csv"
+        return table_filename(names[0])[0], "text/csv"
     return f"nocodeanalytics_data_{bundle['run_id']}.zip", "application/zip"
+
+
+def _dataset_label(bundle: dict) -> str:
+    return (bundle.get("dataset") or {}).get("label") or bundle["brief"].get("dataset_id") or "dataset"
+
+
+def _channels(bundle: dict) -> str:
+    return (", ".join(bundle["brief"]["channels"]) or " and ".join(bundle["totals"].get("by_channel", {}))
+            or bundle.get("chart_ctx", {}).get("channels", ""))
 
 
 def pdf_file(bundle: dict) -> str:
     return f"nocodeanalytics_report_{bundle['run_id']}.pdf"
 
 
+def kpi_summary(bundle: dict) -> dict:
+    """The headline figures every output shows, from the bundle totals."""
+    t = bundle["totals"]
+    keys = ("matched_products", "below_threshold", "zero_stock", "negative_balance", "no_stock_record", "covered",
+            "products_to_review", "units_ordered", "products_with_orders", "products_ranked",
+            "overall_gross_margin_pct", "highest_gross_margin_pct")
+    return {**{k: t[k] for k in keys if k in t}, **{f"{c.lower()}_units": v for c, v in t.get("by_channel", {}).items()}}
+
+
 def build_data(bundle: dict) -> tuple[bytes, str, str]:
     """One CSV when there is a single table, otherwise a ZIP of clearly named CSVs plus a manifest."""
-    names = _data_tables(bundle)
-    if len(names) == 1:
-        df = bundle["tables"][names[0]]
-        return df.to_csv(index=False).encode(), table_filename(names[0], bundle)[0], "text/csv"
+    tabs = data_tables(bundle)
+    if len(tabs) == 1:
+        (name, df), = tabs.items()
+        return df.to_csv(index=False).encode(), table_filename(name)[0], "text/csv"
+    b = bundle["brief"]
     buf = io.BytesIO()
-    manifest = [f"NoCodeAnalytics report — Olist seller funnel — {bundle['period_label']} — run {bundle['run_id']}",
-                f"Cohort: first contact {bundle['cohort_start']} to {bundle['cohort_end_incl']}; "
-                f"sources: {', '.join(bundle['brief']['sources']) or 'all'}",
+    manifest = [f"NoCodeAnalytics report — {_dataset_label(bundle)} — {bundle['period_label']} — run {bundle['run_id']}",
+                f"Order period: {bundle['period_start']} to {bundle['period_end_incl']}; stock date: "
+                f"{b.get('as_of_date')}; channels: {_channels(bundle)}; cover "
+                f"threshold: {b.get('cover_threshold_days')} days",
+                f"Dataset and catalog version: {b.get('catalog_version')}",
                 f"Approved plan: {bundle.get('plan_id', 'n/a')} (version {bundle.get('plan_version', 'n/a')}), "
-                f"request {bundle.get('request_id', 'n/a')}"]
+                f"request {bundle.get('request_id', 'n/a')}",
+                f"Key figures: {json.dumps(kpi_summary(bundle))}"]
     manifest += [f"WARNING: {x}" for x in bundle.get("result_notes", [])] + [""]
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
-        for n in names:
-            fn, desc = table_filename(n, bundle)
-            z.writestr(fn, bundle["tables"][n].to_csv(index=False))
-            manifest.append(f"{fn}: {desc} ({len(bundle['tables'][n])} rows)")
+        for n, df in tabs.items():
+            fn, desc = table_filename(n)
+            z.writestr(fn, df.to_csv(index=False))
+            manifest.append(f"{fn}: {desc} ({len(df)} rows)")
         z.writestr("README.txt", "\n".join(manifest) + "\n")
     return buf.getvalue(), f"nocodeanalytics_data_{bundle['run_id']}.zip", "application/zip"
 
@@ -85,7 +116,7 @@ def _text_page(pdf, title: str, blocks: list[tuple[str, str]]):
     fig = plt.figure(figsize=(8.27, 11.69))
     fig.text(0.07, 0.975, BRAND, fontsize=9, color="#475569", va="top")
     y = 0.95
-    fig.text(0.07, y, title, fontsize=15, fontweight="bold", va="top")
+    fig.text(0.07, y, title, fontsize=14, fontweight="bold", va="top")
     y -= 0.05
     for kind, text in blocks:
         if kind == "h":
@@ -94,8 +125,7 @@ def _text_page(pdf, title: str, blocks: list[tuple[str, str]]):
             y -= 0.028
             continue
         for para in text.split("\n"):
-            wrapped = textwrap.wrap(para, 98) or [""]
-            for line in wrapped:
+            for line in textwrap.wrap(para, 98) or [""]:
                 if y < 0.05:
                     pdf.savefig(fig)
                     plt.close(fig)
@@ -109,25 +139,52 @@ def _text_page(pdf, title: str, blocks: list[tuple[str, str]]):
     plt.close(fig)
 
 
+def kpi_lines(bundle: dict) -> list[str]:
+    t, b = bundle["totals"], bundle["brief"]
+    if "stock_review" in bundle["tables"]:
+        return [f"Products with positive orders and a stock record on {b['as_of_date']}: {t['matched_products']:,}",
+                f"Positive stock below {t['cover_threshold_days']} days of cover: {t['below_threshold']:,}",
+                f"Zero recorded stock: {t['zero_stock']:,}",
+                f"Negative balances (stock reconciliation exceptions): {t['negative_balance']:,}",
+                f"Products with orders but no stock record: {t['no_stock_record']:,}",
+                f"Units ordered: {t['units_ordered']:,} ({metrics.units_text(t)})"]
+    if "gross_margin" in bundle["tables"]:
+        return [f"Currency: {t['currency']} sales only (CurrencyKey {t['currency_key']}); other currencies excluded",
+                f"Products ranked: {t['products_ranked']:,}",
+                f"{t['currency']} sales amount: {t['sales_amount']:,.2f}; total product cost: {t['total_product_cost']:,.2f}",
+                f"Overall gross margin: {t['overall_gross_margin_pct']}% (highest {t['highest_gross_margin_pct']}%, "
+                f"lowest {t['lowest_gross_margin_pct']}%)"]
+    return [f"Products with orders: {t['products_with_orders']:,}",
+            f"Units ordered: {t['units_ordered']:,} ({metrics.units_text(t)})",
+            f"Order lines: {t['line_count']:,}"]
+
+
+def _review_line(r) -> str:
+    bal = "no record" if r.UnitsBalance != r.UnitsBalance else int(r.UnitsBalance)
+    cover = f", {r.days_of_cover:.1f} days of cover" if r.days_of_cover == r.days_of_cover else ""
+    name = r.EnglishProductName if isinstance(r.EnglishProductName, str) else "(no name)"
+    return (f"{STATUS_LABELS[r.review_status].split(' (')[0]}: {name} [{int(r.ProductKey)}] — "
+            f"{int(r.units_ordered)} ordered, balance {bal}{cover}")
+
+
 def build_pdf(bundle: dict) -> bytes:
     buf = io.BytesIO()
-    n = bundle["narrative"]
-    t = bundle["totals"]
+    n, b = bundle["narrative"], bundle["brief"]
     with PdfPages(buf) as pdf:
-        kpi = [f"Qualified leads: {t['qualified_leads']:,}"]
-        if "signup_rate" in t:
-            kpi.append(f"Signup rate (60 days): {fmt_rate(t['signup_rate'], t['signups_60d'], t['qualified_leads'])}")
-        if "activation_rate" in t:
-            kpi.append(f"Activation rate (30 days): "
-                       f"{fmt_rate(t['activation_rate'], t['activated_sellers'], t['signed_sellers'])}")
+        scope = (f"Orders {bundle['period_start']} to {bundle['period_end_incl']} ({bundle['period_label']}); "
+                 f"channels: {_channels(bundle)}")
+        if b.get("report_type") == "stock_review":
+            scope += f"; stock on {b['as_of_date']}; cover threshold {b['cover_threshold_days']} days"
+        if b.get("report_type") == "gross_margin":
+            scope += f"; {bundle['totals']['currency']} sales only (CurrencyKey {bundle['totals']['currency_key']})"
         blocks = [
-            ("p", f"Date range: first contact {bundle['cohort_start']} to {bundle['cohort_end_incl']} "
-                  f"({bundle['period_label']}).  Sources: {', '.join(bundle['brief']['sources']) or 'all lead sources'}."),
+            ("p", scope + "."),
             ("p", f"Generated {bundle['created_at']} · run {bundle['run_id']} · approved plan "
-                  f"{bundle.get('plan_id', 'n/a')} (version {bundle.get('plan_version', 'n/a')})"),
+                  f"{bundle.get('plan_id', 'n/a')} (version {bundle.get('plan_version', 'n/a')}) · catalog "
+                  f"{b.get('catalog_version')}"),
             *([("h", "Incomplete results"), ("p", "\n".join(bundle["result_notes"]))]
               if bundle.get("result_notes") else []),
-            ("h", "Key figures"), ("p", "\n".join(kpi)),
+            ("h", "Key figures"), ("p", "\n".join(kpi_lines(bundle))),
             ("h", "Summary"), ("p", n.get("summary", "")),
             ("h", "Findings"),
             ("p", "\n".join(f"• [{f['kind']}] {f['text']}" for f in n["findings"])),
@@ -147,18 +204,24 @@ def build_pdf(bundle: dict) -> bytes:
             pdf.savefig(fig)
             plt.close(fig)
 
-        meth = [("p", f"{k}: {v}") for k, v in reporting.METRICS.items()]
-        meth += [("h", "Follow-up rule"), ("p", bundle["followup"]["rule"] if bundle.get("followup") else "Not requested.")]
+        if "stock_review" in bundle["tables"]:
+            df = data_tables(bundle)["products_to_review"]
+            _text_page(pdf, f"Products to review ({len(df)})",
+                       [("p", "\n".join(_review_line(r) for r in df.itertuples()))])
+
+        meth = [("p", v.replace("**", "")) for v in bundle.get("metric_explanations", {}).values()]
+        meth += [("h", "Follow-up rule"), ("p", bundle["followup"]["rule"] if bundle.get("followup") else "None planned.")]
         notes = bundle.get("coverage_warnings", []) + bundle["catalog_notes"]
         meth += [("h", "Data coverage and limitations"), ("p", "\n".join(f"• {x}" for x in notes))]
         meth += [("h", "Data files"),
-                 ("p", "\n".join(f"• {table_filename(k, bundle)[0]}: {table_filename(k, bundle)[1]}"
-                                 for k in bundle["tables"]))]
+                 ("p", "\n".join(f"• {table_filename(k)[0]}: {table_filename(k)[1]}" for k in data_tables(bundle)))]
         _text_page(pdf, "Methodology", meth)
         d = pdf.infodict()
         d["Title"] = n["title"]
-        d["Subject"] = f"Olist seller funnel {bundle['period_label']}"
+        d["Subject"] = f"{_dataset_label(bundle)} {bundle['period_label']}"
         d["Author"] = d["Creator"] = "NoCodeAnalytics"
+        # Machine-readable headline figures, so a check can confirm the PDF shows the dashboard's results.
+        d["Keywords"] = f"run={bundle['run_id']}; " + "; ".join(f"{k}={v}" for k, v in kpi_summary(bundle).items())
     return buf.getvalue()
 
 
@@ -186,9 +249,8 @@ def traced_data(bundle: dict, session_id: str | None = None) -> bytes:
         data, fn, mime = build_data(bundle)
         sp.outputs = {"filename": fn, "mime": mime, "bytes": len(data),
                       "plan_id": bundle.get("plan_id"), "complete": bundle.get("complete", True),
-                      "files": [{"name": table_filename(n, bundle)[0], "rows": int(len(bundle["tables"][n])),
-                                 "columns": int(bundle["tables"][n].shape[1])} for n in _data_tables(bundle)],
-                      "filtered_detail_included": "detail" in bundle["tables"]
-                      and bundle["brief"].get("detail_extract") == "activated_sellers"}
+                      "files": [{"name": table_filename(n)[0], "rows": int(len(df)), "columns": int(df.shape[1])}
+                                for n, df in data_tables(bundle).items()],
+                      "filtered_list_included": "products_to_review" in data_tables(bundle)}
     tracing.flush()
     return data

@@ -1,141 +1,153 @@
-"""Load the Olist CSVs into a local SQLite reporting database and profile coverage.
+"""Stage the AdventureWorksDW files and load the five in-scope tables into a local SQLite reporting database.
 
-Run:  python -m nocodeanalytics.ingest
+    python -m nocodeanalytics.ingest            # stage from the archive if needed, then build build/adventureworks.db
+
+The files are pipe-delimited and headerless. Columns are read by ordinal and named with the original source headers
+from the catalog, with SQLite types derived from the catalog's SQL Server types (instawdbdw.sql is the schema
+reference). Blank or NUL-only fields load as NULL, as the catalog's profile does. Checksums from the catalog are
+verified before anything is loaded. Only DimProduct, DimDate, FactInternetSales, FactResellerSales and
+FactProductInventory are loaded; every other archive file stays outside the reporting database.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import sqlite3
-import sys
+import zipfile
 
-import pandas as pd
-
-from . import config
+from . import catalog, config
+from .log import log
 
 DOWNLOAD_HELP = (
-    "Download the CSVs from Kaggle and place them in {dir}:\n"
-    "  https://www.kaggle.com/datasets/olistbr/marketing-funnel-olist  (leads, closed deals)\n"
-    "  https://www.kaggle.com/datasets/olistbr/brazilian-ecommerce      (orders, order items)\n"
-    "e.g. kaggle datasets download -d olistbr/marketing-funnel-olist -p data --unzip\n"
-    "     kaggle datasets download -d olistbr/brazilian-ecommerce -p data --unzip"
+    "Put the AdventureWorksDW archive at {archive}\n"
+    "(AdventureWorksDW-data-warehouse-install-script.zip from Microsoft's sql-server-samples releases), or set\n"
+    "AW_ARCHIVE to its path. Then run:  python -m nocodeanalytics.ingest"
 )
 
 
+def _sha256(path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def staged_files() -> dict:
+    return {t: config.DATA_DIR / catalog.table(t)["file"] for t in config.TABLES}
+
+
 def missing_files() -> list[str]:
-    return [name for name in config.CSV_FILES.values() if not (config.DATA_DIR / name).exists()]
+    """Files still needed: none when the five CSVs are staged or the archive is there to stage them from."""
+    missing = [p.name for p in staged_files().values() if not p.exists()]
+    return [] if not missing or config.ARCHIVE.exists() else missing
+
+
+def stage() -> list[str]:
+    """Extract the five tables' CSVs (and the schema reference) from the archive. Verifies every checksum."""
+    cat = catalog.load()
+    targets = staged_files()
+    config.DATA_DIR.mkdir(parents=True, exist_ok=True)
+    if any(not p.exists() for p in targets.values()):
+        if not config.ARCHIVE.exists():
+            raise FileNotFoundError(DOWNLOAD_HELP.format(archive=config.ARCHIVE))
+        got = _sha256(config.ARCHIVE)
+        if got != cat["source"]["archive_sha256"]:
+            raise ValueError(f"Archive checksum {got[:12]}… does not match the catalog; refusing to load it.")
+        with zipfile.ZipFile(config.ARCHIVE) as z:
+            for name in [p.name for p in targets.values()] + ["instawdbdw.sql"]:
+                member = next(m for m in z.namelist() if m.rsplit("/", 1)[-1] == name)
+                (config.DATA_DIR / name).write_bytes(z.read(member))
+        log.info("Staged %d files from %s", len(targets) + 1, config.ARCHIVE.name)
+    problems = [f"{t}: checksum does not match the catalog" for t, p in targets.items()
+                if _sha256(p) != catalog.table(t)["sha256"]]
+    if problems:
+        raise ValueError("; ".join(problems))
+    return [p.name for p in targets.values()]
+
+
+def _converter(sql_type: str):
+    kind = catalog.sqlite_type(sql_type)
+    if kind == "INTEGER":
+        return int
+    if kind == "REAL":
+        return float
+    return str
+
+
+def _rows(path, cols):
+    convs = [_converter(c["sql_server_type"]) for c in cols]
+    with open(path, "rb") as fh:
+        for n, raw in enumerate(fh, 1):
+            line = raw.rstrip(b"\n").rstrip(b"\r").decode("utf-8")   # CRLF rows (DimProduct) end like LF rows
+            fields = line.split("|")
+            if len(fields) != len(cols):
+                raise ValueError(f"{path.name} line {n}: {len(fields)} fields, catalog has {len(cols)} columns")
+            out = []
+            for v, conv in zip(fields, convs):
+                if v == "" or set(v) == {"\x00"}:          # blank or NUL-only placeholder: missing
+                    out.append(None)
+                else:
+                    out.append(conv(v))
+            yield out
 
 
 def build(db_path=None) -> dict:
+    stage()
     db_path = db_path or config.DB_PATH
-    missing = missing_files()
-    if missing:
-        raise FileNotFoundError(
-            "Missing CSV files: " + ", ".join(missing) + "\n" + DOWNLOAD_HELP.format(dir=config.DATA_DIR)
-        )
-    d = config.DATA_DIR
-    leads = pd.read_csv(d / config.CSV_FILES["leads"], dtype=str)
-    deals = pd.read_csv(d / config.CSV_FILES["deals"], dtype=str)
-    items = pd.read_csv(d / config.CSV_FILES["order_items"], dtype=str,
-                        usecols=["order_id", "order_item_id", "seller_id"])
-    orders = pd.read_csv(d / config.CSV_FILES["orders"], dtype=str,
-                         usecols=["order_id", "order_status", "order_purchase_timestamp"])
-
     db_path.parent.mkdir(parents=True, exist_ok=True)
-    if db_path.exists():
-        db_path.unlink()
-    con = sqlite3.connect(db_path)
-    leads.to_sql("raw_leads", con, index=False)
-    deals.to_sql("raw_deals", con, index=False)
-    items.to_sql("raw_order_items", con, index=False)
-    orders.to_sql("raw_orders", con, index=False)
-
-    w = config.SIGNUP_WINDOW_DAYS
-    con.executescript(f"""
-    CREATE INDEX ix_items_seller ON raw_order_items(seller_id);
-    CREATE INDEX ix_orders_id ON raw_orders(order_id);
-
-    -- One row per (seller, order): collapses duplicate items of the same order.
-    CREATE TABLE seller_orders AS
-    SELECT DISTINCT i.seller_id, i.order_id, o.order_purchase_timestamp AS purchase_ts, o.order_status
-    FROM raw_order_items i
-    JOIN raw_orders o ON o.order_id = i.order_id
-    WHERE i.seller_id IN (SELECT seller_id FROM raw_deals WHERE seller_id IS NOT NULL);
-    CREATE INDEX ix_so_seller ON seller_orders(seller_id, purchase_ts);
-
-    -- Lead grain, cohort-independent. Starts from distinct lead IDs; keeps leads without a deal.
-    CREATE TABLE lead_base AS
-    SELECT l.mql_id,
-           date(l.first_contact_date)                       AS first_contact_date,
-           COALESCE(NULLIF(TRIM(l.origin), ''), 'unknown')  AS lead_source,
-           CASE WHEN l.origin IS NULL OR TRIM(l.origin) = '' THEN 1 ELSE 0 END AS source_was_missing,
-           d.seller_id,
-           d.won_date,
-           COALESCE(NULLIF(TRIM(d.business_segment), ''), 'unknown') AS business_segment_raw,
-           CAST(julianday(date(d.won_date)) - julianday(date(l.first_contact_date)) AS INTEGER) AS days_to_signup,
-           CASE WHEN d.won_date IS NOT NULL
-                 AND julianday(date(d.won_date)) - julianday(date(l.first_contact_date)) BETWEEN 0 AND {w}
-                THEN 1 ELSE 0 END AS signed_up_60d
-    FROM (SELECT DISTINCT * FROM raw_leads) l
-    LEFT JOIN raw_deals d ON d.mql_id = l.mql_id;
-    CREATE UNIQUE INDEX ix_lb_mql ON lead_base(mql_id);
-    CREATE INDEX ix_lb_date ON lead_base(first_contact_date);
-    """)
-
-    meta = profile(con, leads, deals, orders)
+    tmp = db_path.with_suffix(".tmp")
+    tmp.unlink(missing_ok=True)
+    con = sqlite3.connect(tmp)
+    counts = {}
+    for name, path in staged_files().items():
+        cols = catalog.columns(name)
+        ddl = ", ".join(f'"{c["source_column"]}" {catalog.sqlite_type(c["sql_server_type"])}' for c in cols)
+        con.execute(f'CREATE TABLE "{name}" ({ddl})')
+        q = f'INSERT INTO "{name}" VALUES ({",".join("?" * len(cols))})'
+        con.executemany(q, _rows(path, cols))
+        counts[name] = con.execute(f'SELECT COUNT(*) FROM "{name}"').fetchone()[0]
+        expected = catalog.table(name)["profile"]["rows"]
+        if counts[name] != expected:
+            raise ValueError(f"{name}: loaded {counts[name]} rows, catalog profile says {expected}")
+        log.info("Loaded %s: %d rows", name, counts[name])
+    con.execute('CREATE INDEX ix_fis_order ON "FactInternetSales" ("OrderDateKey", "ProductKey")')
+    con.execute('CREATE INDEX ix_frs_order ON "FactResellerSales" ("OrderDateKey", "ProductKey")')
+    con.execute('CREATE UNIQUE INDEX ix_inv ON "FactProductInventory" ("DateKey", "ProductKey")')
+    meta = profile(con, counts)
     con.execute("CREATE TABLE report_meta (key TEXT PRIMARY KEY, value TEXT)")
     con.executemany("INSERT INTO report_meta VALUES (?, ?)", [(k, json.dumps(v)) for k, v in meta.items()])
     con.commit()
     con.close()
+    tmp.replace(db_path)
     return meta
 
 
-def profile(con, leads, deals, orders) -> dict:
-    q = lambda sql: con.execute(sql).fetchone()
-    lead_min, lead_max = q("SELECT MIN(first_contact_date), MAX(first_contact_date) FROM lead_base")
-    won_min, won_max = q("SELECT MIN(won_date), MAX(won_date) FROM raw_deals")
-    # Last month with dense order data (>= 1000 orders); later months are a sparse tail.
-    months = con.execute(
-        "SELECT substr(order_purchase_timestamp,1,7) m, COUNT(*) n FROM raw_orders GROUP BY m ORDER BY m"
-    ).fetchall()
-    dense = [m for m, n in months if n >= 1000]
-    last_dense = dense[-1] if dense else months[-1][0]
-    order_cov_end = q(f"SELECT date('{last_dense}-01', '+1 month', '-1 day')")[0]
-    deal_sellers = q("SELECT COUNT(DISTINCT seller_id) FROM raw_deals WHERE seller_id IS NOT NULL")[0]
-    sellers_with_orders = q("SELECT COUNT(DISTINCT seller_id) FROM seller_orders")[0]
-    return {
-        "lead_count": int(leads["mql_id"].nunique()),
-        "lead_first_contact_min": lead_min,
-        "lead_first_contact_max": lead_max,
-        "deal_count": int(len(deals)),
-        "deals_matched_to_leads": int(deals["mql_id"].isin(leads["mql_id"]).sum()),
-        "won_date_min": won_min[:10],
-        "won_date_max": won_max[:10],
-        "repeated_seller_ids_in_deals": int(deals["seller_id"].dropna().duplicated().sum()),
-        "deal_sellers": int(deal_sellers),
-        "deal_sellers_with_any_order": int(sellers_with_orders),
-        "order_purchase_min": orders["order_purchase_timestamp"].min()[:10],
-        "order_purchase_max": orders["order_purchase_timestamp"].max()[:10],
-        "order_dense_coverage_end": order_cov_end,
-        "leads_missing_source": int(leads["origin"].isna().sum()),
-        "deals_won_before_first_contact": q(
-            "SELECT COUNT(*) FROM lead_base WHERE days_to_signup < 0")[0],
-        "lead_sources": [r[0] for r in con.execute(
-            "SELECT lead_source FROM lead_base GROUP BY 1 ORDER BY COUNT(*) DESC")],
-        "business_segments": [r[0] for r in con.execute(
-            "SELECT business_segment_raw FROM lead_base WHERE seller_id IS NOT NULL GROUP BY 1 ORDER BY COUNT(*) DESC")],
-    }
+def profile(con, counts: dict) -> dict:
+    one = lambda q: con.execute(q).fetchone()  # noqa: E731
+    k2d = lambda k: f"{str(k)[:4]}-{str(k)[4:6]}-{str(k)[6:]}" if k else None  # noqa: E731
+    meta = {"rows": counts, **catalog.identity()}
+    for name, label in (("FactInternetSales", "internet"), ("FactResellerSales", "reseller")):
+        lo, hi = one(f'SELECT MIN("OrderDateKey"), MAX("OrderDateKey") FROM "{name}"')
+        meta[f"{label}_orders_from"], meta[f"{label}_orders_to"] = k2d(lo), k2d(hi)
+    lo, hi = one('SELECT MIN("DateKey"), MAX("DateKey") FROM "FactProductInventory"')
+    meta["inventory_from"], meta["inventory_to"] = k2d(lo), k2d(hi)
+    lo, hi = one('SELECT MIN("DateKey"), MAX("DateKey") FROM "DimDate"')
+    meta["calendar_from"], meta["calendar_to"] = k2d(lo), k2d(hi)
+    meta["negative_stock_rows"] = one('SELECT COUNT(*) FROM "FactProductInventory" WHERE "UnitsBalance" < 0')[0]
+    meta["zero_stock_rows"] = one('SELECT COUNT(*) FROM "FactProductInventory" WHERE "UnitsBalance" = 0')[0]
+    meta["reseller_missing_quantity_rows"] = one('SELECT COUNT(*) FROM "FactResellerSales" WHERE "OrderQuantity" IS NULL')[0]
+    meta["product_nul_name_rows"] = one('SELECT COUNT(*) FROM "DimProduct" WHERE "SpanishProductName" IS NULL '
+                                        'OR "FrenchProductName" IS NULL')[0]
+    meta["repeated_product_codes"] = one('SELECT COUNT(*) FROM (SELECT "ProductAlternateKey" FROM "DimProduct" '
+                                         'GROUP BY 1 HAVING COUNT(*) > 1)')[0]
+    meta["channels"] = ["Internet", "Reseller"]
+    return meta
 
 
 def main():
-    missing = missing_files()
-    if missing:
-        print("Missing CSV files:", ", ".join(missing))
-        print(DOWNLOAD_HELP.format(dir=config.DATA_DIR))
-        sys.exit(1)
     meta = build()
-    print(f"Built {config.DB_PATH}")
-    for k, v in meta.items():
-        print(f"  {k}: {v if not isinstance(v, list) else ', '.join(map(str, v[:12])) + (' …' if len(v) > 12 else '')}")
+    print(json.dumps(meta, indent=2))
 
 
 if __name__ == "__main__":

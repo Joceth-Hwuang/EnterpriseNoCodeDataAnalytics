@@ -1,77 +1,121 @@
-"""Python owns metric arithmetic: rates from counts, explicit zero-denominator handling, and the follow-up rule."""
+"""Python owns metric arithmetic: sales pace, days of cover, the review flags and the follow-up rule.
+
+Exception policy follows the catalog's days_of_stock_cover metric: a missing snapshot is unknown inventory, zero is
+zero recorded stock, negative is a stock reconciliation exception, and no positive orders is no demand basis. None
+of those get a cover figure."""
 from __future__ import annotations
+
+import re
 
 import pandas as pd
 
 from . import config
 
+STATUS_ORDER = ["negative_balance", "zero_stock", "below_threshold", "no_stock_record", "covered",
+                "no_positive_orders"]
+STATUS_LABELS = {
+    "negative_balance": "Negative balance (stock reconciliation exception)",
+    "zero_stock": "Zero recorded stock",
+    "below_threshold": "Positive stock below the cover threshold",
+    "no_stock_record": "No stock record on the stock date (unknown inventory)",
+    "covered": "Positive stock at or above the cover threshold",
+    "no_positive_orders": "No positive orders in the period (no demand basis)",
+}
+REVIEW = {"negative_balance", "zero_stock", "below_threshold", "no_stock_record"}
 
-def rate(num, den) -> float | None:
-    return None if not den else num / den
 
-
-def add_rates(df: pd.DataFrame) -> pd.DataFrame:
+def classify(df: pd.DataFrame, period_days: int, threshold: int) -> pd.DataFrame:
+    """Add avg_daily_units, days_of_cover, review_status and review_flag to the stock review rows."""
     out = df.copy()
-    if {"signups_60d", "qualified_leads"} <= set(out.columns):
-        out["signup_rate"] = [rate(n, d) for n, d in zip(out.signups_60d, out.qualified_leads)]
-    if {"activated_sellers", "signed_sellers"} <= set(out.columns):
-        out["activation_rate"] = [rate(n, d) for n, d in zip(out.activated_sellers, out.signed_sellers)]
-    return out
+    units = pd.to_numeric(out["units_ordered"], errors="coerce")
+    bal = pd.to_numeric(out["UnitsBalance"], errors="coerce")
+    out["avg_daily_units"] = (units / period_days).where(units > 0)
+    out["days_of_cover"] = (bal / out["avg_daily_units"]).where((bal > 0) & (units > 0))
+    status = []
+    for u, b, c in zip(units, bal, out["days_of_cover"]):
+        if pd.isna(u) or u <= 0:
+            status.append("no_positive_orders")
+        elif pd.isna(b):
+            status.append("no_stock_record")
+        elif b < 0:
+            status.append("negative_balance")
+        elif b == 0:
+            status.append("zero_stock")
+        elif c < threshold:
+            status.append("below_threshold")
+        else:
+            status.append("covered")
+    out["review_status"] = status
+    out["review_flag"] = out["review_status"].isin(REVIEW)
+    out["avg_daily_units"] = out["avg_daily_units"].round(3)
+    out["days_of_cover"] = out["days_of_cover"].round(1)
+    rank = {s: i for i, s in enumerate(STATUS_ORDER)}
+    out["_r"] = out["review_status"].map(rank)
+    out = out.sort_values(["_r", "days_of_cover", "ProductKey"], na_position="last").drop(columns="_r")
+    return out.reset_index(drop=True)
 
 
-def totals(df: pd.DataFrame) -> dict:
-    t = {c: int(df[c].sum()) for c in ("qualified_leads", "signups_60d", "signed_sellers", "activated_sellers")
-         if c in df.columns}
-    if "signups_60d" in t:
-        t["signup_rate"] = rate(t["signups_60d"], t["qualified_leads"])
-    if "activated_sellers" in t:
-        t["activation_rate"] = rate(t["activated_sellers"], t["signed_sellers"])
-    return t
+def channel_columns(df: pd.DataFrame) -> list[tuple[str, str]]:
+    """(column, channel label) for the per-channel unit columns of a sales result (one per approved channel)."""
+    return [(c, c[:-len("_units")].capitalize()) for c in df.columns if re.fullmatch(r"[a-z]+_units", str(c))]
 
 
-def fmt_rate(r: float | None, num=None, den=None) -> str:
-    if r is None:
-        return f"n/a (0 in denominator)"
-    s = f"{r * 100:.1f}%"
-    return f"{s} ({num}/{den})" if num is not None else s
+def _channel_totals(df: pd.DataFrame) -> dict:
+    by = {label: int(pd.to_numeric(df[col]).sum()) for col, label in channel_columns(df)}
+    return {"by_channel": by, **{col: by[label] for col, label in channel_columns(df)}}
+
+
+def units_text(totals: dict, thousands: bool = True) -> str:
+    """'Internet 5,300, Reseller 10,129' (only the dataset's approved channels)."""
+    return ", ".join(f"{k} {v:,}" if thousands else f"{k} {v}" for k, v in totals.get("by_channel", {}).items())
+
+
+def stock_totals(df: pd.DataFrame, threshold: int) -> dict:
+    counts = df["review_status"].value_counts()
+    c = {s: int(counts.get(s, 0)) for s in STATUS_ORDER}
+    matched = int(((pd.to_numeric(df["units_ordered"]) > 0) & df["UnitsBalance"].notna()).sum())
+    return {"products_with_orders": int((pd.to_numeric(df["units_ordered"]) > 0).sum()),
+            "matched_products": matched, **c,
+            "products_to_review": int(df["review_flag"].sum()),
+            **_channel_totals(df), "units_ordered": int(df["units_ordered"].sum()),
+            "lines_missing_quantity": int(df["lines_missing_quantity"].sum()),
+            "cover_threshold_days": threshold}
+
+
+def sales_totals(df: pd.DataFrame) -> dict:
+    return {"products_with_orders": int(len(df)), **_channel_totals(df), "units_ordered": int(df["units_ordered"].sum()),
+            "line_count": int(df["line_count"].sum())}
+
+
+def margin_totals(df: pd.DataFrame, currency: dict) -> dict:
+    """Headline figures of a gross margin ranking (one reporting currency; nonpositive sales already excluded)."""
+    sales = float(pd.to_numeric(df["sales_amount"]).sum())
+    cost = float(pd.to_numeric(df["total_product_cost"]).sum())
+    m = pd.to_numeric(df["gross_margin_pct"])
+    return {"products_ranked": int(len(df)), "currency": currency["currency"], "currency_key": int(currency["value"]),
+            "sales_amount": round(sales, 2), "total_product_cost": round(cost, 2),
+            "overall_gross_margin_pct": round(100 * (sales - cost) / sales, 1) if sales > 0 else None,
+            "highest_gross_margin_pct": round(float(m.max()), 1) if len(m) else None,
+            "lowest_gross_margin_pct": round(float(m.min()), 1) if len(m) else None,
+            "line_count": int(pd.to_numeric(df["line_count"]).sum())}
 
 
 def followup_rule_text() -> str:
-    return (f"Candidate channels: not 'unknown', at least {config.DRILL_MIN_SIGNED_SELLERS} signed sellers. Trigger if the "
-            f"lowest candidate activation rate is at least {config.DRILL_MIN_GAP_PTS:g} percentage points below the "
-            f"overall activation rate of the channels in scope.")
+    return (f"If at least {config.FOLLOWUP_MIN_NEGATIVE} product with positive orders has a negative closing balance, "
+            f"pull its daily stock movements from the period start to the stock date (up to "
+            f"{config.FOLLOWUP_MAX_PRODUCTS} products, most negative first).")
 
 
 def decide_followup(df: pd.DataFrame) -> dict:
-    """Apply the pre-approved drill-down rule to the actual first-query result."""
+    """Apply the pre-approved follow-up rule to the actual stock review result."""
     rule = followup_rule_text()
-    if len(df) < 2:
+    neg = df[df["review_status"] == "negative_balance"].sort_values(["UnitsBalance", "ProductKey"])
+    if len(neg) < config.FOLLOWUP_MIN_NEGATIVE:
         return {"triggered": False, "rule": rule,
-                "reason": "Only one channel is in scope, so there is no other channel to compare its activation rate "
-                          "with. No follow-up query was run."}
-    t = totals(df)
-    overall = t.get("activation_rate")
-    if overall is None:
-        return {"triggered": False, "rule": rule, "reason": "No signed sellers in scope; no follow-up query was run."}
-    cand = df[(df.lead_source != "unknown") & (df.signed_sellers >= config.DRILL_MIN_SIGNED_SELLERS)].copy()
-    if cand.empty:
-        return {"triggered": False, "rule": rule, "overall_rate": overall,
-                "reason": f"No channel has at least {config.DRILL_MIN_SIGNED_SELLERS} signed sellers; samples are too "
-                          f"small to compare. No follow-up query was run."}
-    cand["gap_pts"] = (overall - cand.activation_rate) * 100
-    low = cand.sort_values(["activation_rate", "signed_sellers"], ascending=[True, False]).iloc[0]
-    info = {"rule": rule, "overall_rate": overall, "candidate": low.lead_source,
-            "candidate_rate": float(low.activation_rate), "candidate_signed": int(low.signed_sellers),
-            "candidate_activated": int(low.activated_sellers), "gap_pts": float(low.gap_pts),
-            "candidates_considered": cand.lead_source.tolist()}
-    if low.gap_pts >= config.DRILL_MIN_GAP_PTS:
-        info.update(triggered=True, reason=(
-            f"{low.lead_source} has {int(low.signed_sellers)} signed sellers and an activation rate of "
-            f"{low.activation_rate * 100:.1f}% vs {overall * 100:.1f}% overall ({low.gap_pts:.1f} points lower), "
-            f"so its signed sellers were broken down by business segment."))
-    else:
-        info.update(triggered=False, reason=(
-            f"The lowest qualifying channel ({low.lead_source}, {low.activation_rate * 100:.1f}%) is only "
-            f"{low.gap_pts:.1f} points below the overall {overall * 100:.1f}%, under the "
-            f"{config.DRILL_MIN_GAP_PTS:g}-point threshold. No follow-up query was run."))
-    return info
+                "reason": "No product with orders has a negative balance on the stock date, so no follow-up query "
+                          "was run."}
+    keys = [int(k) for k in neg["ProductKey"].head(config.FOLLOWUP_MAX_PRODUCTS)]
+    return {"triggered": True, "rule": rule, "products": keys, "negative_count": int(len(neg)),
+            "reason": f"{len(neg)} product{'s' if len(neg) != 1 else ''} with orders had a negative closing balance "
+                      f"(a stock reconciliation exception), so {'their' if len(keys) != 1 else 'its'} daily stock "
+                      f"movements were pulled for review."}

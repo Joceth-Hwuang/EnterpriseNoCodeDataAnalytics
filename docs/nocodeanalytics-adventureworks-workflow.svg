@@ -1,0 +1,212 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1920" height="1080" viewBox="0 0 1920 1080" font-family="Segoe UI, Helvetica Neue, Arial, DejaVu Sans, sans-serif" role="img" aria-labelledby="t d">
+<title id="t">From Business Question to Approved Report</title>
+<desc id="d">NoCodeAnalytics workflow over AdventureWorksDW sales and inventory, driven by a versioned ontology catalog. Set up once: five checksummed tables loaded into a read-only SQLite database with original headers, a catalog mapping four concepts to the tables, and a mapping review a person activates. Per request: plain-English request, misuse screen and routing, clarification of the cover threshold, plan, approval gate, SQL agent, FastMCP tool, read-only SQLite, Python checks against a reference and computes cover and flags with at most one follow-up, report agent, saved results. External dimensions and amounts are kept out of every query and every tool call is checked against the approved plan. Outputs: dashboard with 165 matched, 20 below 14 days, 3 zero, 9 negative; PDF and data downloads from the same saved results; numbers checked; optional metadata-only LangSmith trace.</desc>
+<defs><marker id="ah_15803d" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#15803d"/></marker><marker id="ah_334155" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#334155"/></marker><marker id="ah_b91c1c" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#b91c1c"/></marker><marker id="ah_b45309" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#b45309"/></marker></defs>
+<rect width="1920" height="1080" fill="#f8fafc"/>
+<text x="60" y="66" font-size="42" font-weight="bold" text-anchor="start" fill="#0f172a">From Business Question to Approved Report</text>
+<text x="60" y="103" font-size="20" font-weight="normal" text-anchor="start" fill="#475569">NoCodeAnalytics · AdventureWorksDW sales &amp; inventory · ontology catalog · Streamlit · LangGraph · Ollama · FastMCP · SQLite</text>
+<rect x="1268" y="86" width="22" height="22" rx="5" fill="#2b6cb0" stroke="#2b6cb0" stroke-width="1"/>
+<text x="1298" y="104" font-size="18" font-weight="normal" text-anchor="start" fill="#475569">AI agent</text>
+<rect x="1402.8" y="86" width="22" height="22" rx="5" fill="#0f766e" stroke="#0f766e" stroke-width="1"/>
+<text x="1432.8" y="104" font-size="18" font-weight="normal" text-anchor="start" fill="#475569">Code / tool</text>
+<rect x="1566.3999999999999" y="86" width="22" height="22" rx="5" fill="#64748b" stroke="#64748b" stroke-width="1"/>
+<text x="1596.3999999999999" y="104" font-size="18" font-weight="normal" text-anchor="start" fill="#475569">Data</text>
+<rect x="1662.8" y="86" width="22" height="22" rx="5" fill="#15803d" stroke="#15803d" stroke-width="1"/>
+<text x="1692.8" y="104" font-size="18" font-weight="normal" text-anchor="start" fill="#475569">Output</text>
+<rect x="1778.3999999999999" y="86" width="22" height="22" rx="5" fill="#b45309" stroke="#b45309" stroke-width="1"/>
+<text x="1808.3999999999999" y="104" font-size="18" font-weight="normal" text-anchor="start" fill="#475569">Approval</text>
+<rect x="40" y="128" width="420" height="924" rx="18" fill="#ffffff" stroke="#cbd5e1" stroke-width="2"/>
+<path d="M40,146 A18,18 0 0 1 58,128 L442,128 A18,18 0 0 1 460,146 L460,184 L40,184 Z" fill="#0f2a4a"/>
+<circle cx="74" cy="156" r="16" fill="#ffffff"/>
+<text x="74" y="163" font-size="20" font-weight="bold" text-anchor="middle" fill="#0f2a4a">1</text>
+<text x="102" y="164" font-size="22" font-weight="bold" text-anchor="start" fill="#ffffff" letter-spacing="1.2">SET UP ONCE</text>
+<rect x="490" y="128" width="920" height="924" rx="18" fill="#ffffff" stroke="#cbd5e1" stroke-width="2"/>
+<path d="M490,146 A18,18 0 0 1 508,128 L1392,128 A18,18 0 0 1 1410,146 L1410,184 L490,184 Z" fill="#0f2a4a"/>
+<circle cx="524" cy="156" r="16" fill="#ffffff"/>
+<text x="524" y="163" font-size="20" font-weight="bold" text-anchor="middle" fill="#0f2a4a">2</text>
+<text x="552" y="164" font-size="22" font-weight="bold" text-anchor="start" fill="#ffffff" letter-spacing="1.2">WHAT HAPPENS FOR EACH REQUEST</text>
+<rect x="1450" y="128" width="430" height="924" rx="18" fill="#ffffff" stroke="#cbd5e1" stroke-width="2"/>
+<path d="M1450,146 A18,18 0 0 1 1468,128 L1862,128 A18,18 0 0 1 1880,146 L1880,184 L1450,184 Z" fill="#0f2a4a"/>
+<circle cx="1484" cy="156" r="16" fill="#ffffff"/>
+<text x="1484" y="163" font-size="20" font-weight="bold" text-anchor="middle" fill="#0f2a4a">3</text>
+<text x="1512" y="164" font-size="22" font-weight="bold" text-anchor="start" fill="#ffffff" letter-spacing="1.2">OUTPUTS &amp; CHECKS</text>
+<text x="62" y="214" font-size="18" font-weight="bold" text-anchor="start" fill="#475569">AdventureWorksDW tables</text>
+<text x="438" y="214" font-size="15" font-weight="600" text-anchor="end" fill="#134e4a">SHA-256 checked</text>
+<rect x="62" y="228" width="182" height="44" rx="10" fill="#f1f5f9" stroke="#64748b" stroke-width="2"/>
+<path d="M74,237 L88,237 L95,244 L95,263 L74,263 Z" fill="#ffffff" stroke="#64748b" stroke-width="1.6"/>
+<text x="84" y="259" font-size="8" font-weight="bold" text-anchor="middle" fill="#64748b">csv</text>
+<text x="104" y="256" font-size="16" font-weight="600" text-anchor="start" fill="#0f172a">DimProduct</text>
+<rect x="254" y="228" width="182" height="44" rx="10" fill="#f1f5f9" stroke="#64748b" stroke-width="2"/>
+<path d="M266,237 L280,237 L287,244 L287,263 L266,263 Z" fill="#ffffff" stroke="#64748b" stroke-width="1.6"/>
+<text x="276" y="259" font-size="8" font-weight="bold" text-anchor="middle" fill="#64748b">csv</text>
+<text x="296" y="256" font-size="16" font-weight="600" text-anchor="start" fill="#0f172a">DimDate</text>
+<rect x="62" y="282" width="182" height="44" rx="10" fill="#f1f5f9" stroke="#64748b" stroke-width="2"/>
+<path d="M74,291 L88,291 L95,298 L95,317 L74,317 Z" fill="#ffffff" stroke="#64748b" stroke-width="1.6"/>
+<text x="84" y="313" font-size="8" font-weight="bold" text-anchor="middle" fill="#64748b">csv</text>
+<text x="104" y="310" font-size="16" font-weight="600" text-anchor="start" fill="#0f172a">FactInternetSales</text>
+<rect x="254" y="282" width="182" height="44" rx="10" fill="#f1f5f9" stroke="#64748b" stroke-width="2"/>
+<path d="M266,291 L280,291 L287,298 L287,317 L266,317 Z" fill="#ffffff" stroke="#64748b" stroke-width="1.6"/>
+<text x="276" y="313" font-size="8" font-weight="bold" text-anchor="middle" fill="#64748b">csv</text>
+<text x="296" y="310" font-size="16" font-weight="600" text-anchor="start" fill="#0f172a">FactResellerSales</text>
+<rect x="62" y="336" width="374" height="44" rx="10" fill="#f1f5f9" stroke="#64748b" stroke-width="2"/>
+<path d="M74,345 L88,345 L95,352 L95,371 L74,371 Z" fill="#ffffff" stroke="#64748b" stroke-width="1.6"/>
+<text x="84" y="367" font-size="8" font-weight="bold" text-anchor="middle" fill="#64748b">csv</text>
+<text x="104" y="364" font-size="16" font-weight="600" text-anchor="start" fill="#0f172a">FactProductInventory</text>
+<path d="M250,384 L250,404" fill="none" stroke="#334155" stroke-width="3" stroke-linejoin="round" marker-end="url(#ah_334155)"/>
+<path d="M85,420 L85,482 A165,13 0 0 0 415,482 L415,420" fill="#f1f5f9" stroke="#64748b" stroke-width="2.5"/>
+<ellipse cx="250" cy="420" rx="165" ry="13" fill="#e2e8f0" stroke="#64748b" stroke-width="2.5"/>
+<text x="250" y="456" font-size="20" font-weight="bold" text-anchor="middle" fill="#0f172a">SQLite reporting DB</text>
+<text x="250" y="480" font-size="16" font-weight="normal" text-anchor="middle" fill="#0f172a">read-only · original column headers</text>
+<rect x="62" y="506" width="376" height="226" rx="12" fill="#ffffff" stroke="#64748b" stroke-width="2"/>
+<text x="82" y="544" font-size="21" font-weight="bold" text-anchor="start" fill="#0f172a">Versioned catalog (ontology)</text>
+<text x="82" y="570" font-size="16" font-weight="normal" text-anchor="start" fill="#475569">4 concepts mapped to the 5 tables:</text>
+<text x="82" y="598" font-size="17" font-weight="600" text-anchor="start" fill="#1e3a8a">▪ Product</text>
+<text x="280" y="598" font-size="15" font-weight="normal" text-anchor="start" fill="#475569">DimProduct</text>
+<text x="82" y="622" font-size="17" font-weight="600" text-anchor="start" fill="#1e3a8a">▪ Sales Order Line</text>
+<text x="280" y="622" font-size="15" font-weight="normal" text-anchor="start" fill="#475569">Internet + Reseller</text>
+<text x="82" y="646" font-size="17" font-weight="600" text-anchor="start" fill="#1e3a8a">▪ Inventory Position</text>
+<text x="280" y="646" font-size="15" font-weight="normal" text-anchor="start" fill="#475569">daily stock balance</text>
+<text x="82" y="670" font-size="17" font-weight="600" text-anchor="start" fill="#1e3a8a">▪ Date</text>
+<text x="280" y="670" font-size="15" font-weight="normal" text-anchor="start" fill="#475569">DimDate</text>
+<text x="82" y="702" font-size="16" font-weight="normal" text-anchor="start" fill="#0f172a">10 approved joins · external dimensions out</text>
+<text x="82" y="720" font-size="16" font-weight="normal" text-anchor="start" fill="#0f172a">of scope · checked reference result</text>
+<rect x="62" y="744" width="376" height="106" rx="12" fill="#fff7ed" stroke="#b45309" stroke-width="2.5"/>
+<text x="82" y="776" font-size="21" font-weight="bold" text-anchor="start" fill="#78350f">Mapping review → Activate</text>
+<text x="82" y="802" font-size="16" font-weight="normal" text-anchor="start" fill="#0f172a">a person confirms source fields, business</text>
+<text x="82" y="822" font-size="16" font-weight="normal" text-anchor="start" fill="#0f172a">names and join meanings · bound to the</text>
+<text x="82" y="842" font-size="16" font-weight="normal" text-anchor="start" fill="#0f172a">catalog's version and file hash</text>
+<rect x="62" y="868" width="376" height="168" rx="12" fill="#ffffff" stroke="#2b6cb0" stroke-width="2"/>
+<text x="82" y="898" font-size="20" font-weight="bold" text-anchor="start" fill="#0f172a">Three agent roles · qwen3:8b</text>
+<circle cx="96" cy="930" r="14" fill="#2b6cb0"/>
+<text x="96" y="936" font-size="15" font-weight="bold" text-anchor="middle" fill="#ffffff">C</text>
+<text x="120" y="936" font-size="17" font-weight="bold" text-anchor="start" fill="#1e3a8a">Coordinator</text>
+<text x="250" y="936" font-size="16" font-weight="normal" text-anchor="start" fill="#0f172a">routes, clarifies, plans</text>
+<circle cx="96" cy="968" r="14" fill="#2b6cb0"/>
+<text x="96" y="974" font-size="15" font-weight="bold" text-anchor="middle" fill="#ffffff">S</text>
+<text x="120" y="974" font-size="17" font-weight="bold" text-anchor="start" fill="#1e3a8a">SQL agent</text>
+<text x="250" y="974" font-size="16" font-weight="normal" text-anchor="start" fill="#0f172a">drafts one SELECT</text>
+<circle cx="96" cy="1006" r="14" fill="#2b6cb0"/>
+<text x="96" y="1012" font-size="15" font-weight="bold" text-anchor="middle" fill="#ffffff">R</text>
+<text x="120" y="1012" font-size="17" font-weight="bold" text-anchor="start" fill="#1e3a8a">Report agent</text>
+<text x="250" y="1012" font-size="16" font-weight="normal" text-anchor="start" fill="#0f172a">charts and findings</text>
+<circle cx="548" cy="232" r="24" fill="#0f2a4a"/>
+<circle cx="548" cy="224" r="7" fill="#ffffff"/><path d="M536,246 A12,10 0 0 1 560,246 Z" fill="#ffffff"/>
+<text x="584" y="224" font-size="21" font-weight="bold" text-anchor="start" fill="#0f2a4a">Business user asks in plain English</text>
+<text x="584" y="250" font-size="17" font-weight="normal" text-anchor="start" fill="#475569" font-style="italic">“Which products should we review based on October 2013</text>
+<text x="584" y="271" font-size="17" font-weight="normal" text-anchor="start" fill="#475569" font-style="italic">sales and month-end stock?”</text>
+<path d="M785,282 L785,298" fill="none" stroke="#334155" stroke-width="3" stroke-linejoin="round" marker-end="url(#ah_334155)"/>
+<rect x="550.0" y="300" width="470" height="74" rx="12" fill="#f0fdfa" stroke="#0f766e" stroke-width="2.5"/>
+<text x="785" y="332" font-size="21" font-weight="bold" text-anchor="middle" fill="#134e4a">Misuse screen + intent routing</text>
+<text x="785" y="358" font-size="16" font-weight="normal" text-anchor="middle" fill="#0f172a">deterministic checks first · then the coordinator classifies</text>
+<path d="M785,374 L785,390" fill="none" stroke="#334155" stroke-width="3" stroke-linejoin="round" marker-end="url(#ah_334155)"/>
+<rect x="550.0" y="392" width="470" height="74" rx="12" fill="#eff6ff" stroke="#2b6cb0" stroke-width="2.5"/>
+<text x="785" y="424" font-size="21" font-weight="bold" text-anchor="middle" fill="#1e3a8a">Coordinator clarifies</text>
+<text x="785" y="450" font-size="16" font-weight="normal" text-anchor="middle" fill="#0f172a">“Below how many days of stock cover?”  →  “14 days”</text>
+<path d="M785,466 L785,482" fill="none" stroke="#334155" stroke-width="3" stroke-linejoin="round" marker-end="url(#ah_334155)"/>
+<rect x="550.0" y="484" width="470" height="96" rx="12" fill="#eff6ff" stroke="#2b6cb0" stroke-width="2.5"/>
+<text x="785" y="516" font-size="21" font-weight="bold" text-anchor="middle" fill="#1e3a8a">Coordinator shows a plain-English plan</text>
+<text x="785" y="542" font-size="16" font-weight="normal" text-anchor="middle" fill="#0f172a">Oct 2013 orders, Internet + Reseller · stock on 31 Oct</text>
+<text x="785" y="564" font-size="16" font-weight="normal" text-anchor="middle" fill="#0f172a">approved joins · 14-day cover · zero &amp; negative flagged</text>
+<path d="M785,580 L785,596" fill="none" stroke="#334155" stroke-width="3" stroke-linejoin="round" marker-end="url(#ah_334155)"/>
+<rect x="550.0" y="598" width="470" height="72" rx="12" fill="#fff7ed" stroke="#b45309" stroke-width="3.5"/>
+<text x="785" y="632" font-size="27" font-weight="bold" text-anchor="middle" fill="#78350f" letter-spacing="2">APPROVAL GATE</text>
+<text x="785" y="658" font-size="16" font-weight="600" text-anchor="middle" fill="#78350f">User clicks Run report — no data query runs before this</text>
+<path d="M785,670 L785,688" fill="none" stroke="#15803d" stroke-width="3" stroke-linejoin="round" marker-end="url(#ah_15803d)"/>
+<text x="797" y="684" font-size="15" font-weight="bold" text-anchor="start" fill="#14532d">Approved</text>
+<rect x="510" y="690" width="190" height="92" rx="12" fill="#eff6ff" stroke="#2b6cb0" stroke-width="2.5"/>
+<text x="605" y="720" font-size="20" font-weight="bold" text-anchor="middle" fill="#1e3a8a">SQL agent</text>
+<text x="605" y="744" font-size="15" font-weight="normal" text-anchor="middle" fill="#0f172a">drafts one SELECT</text>
+<text x="605" y="764" font-size="15" font-weight="normal" text-anchor="middle" fill="#0f172a">over approved views</text>
+<path d="M700,736 L728,736" fill="none" stroke="#334155" stroke-width="3" stroke-linejoin="round" marker-end="url(#ah_334155)"/>
+<rect x="730" y="690" width="210" height="92" rx="12" fill="#f0fdfa" stroke="#0f766e" stroke-width="2.5"/>
+<text x="835" y="718" font-size="20" font-weight="bold" text-anchor="middle" fill="#134e4a">FastMCP tool</text>
+<text x="835" y="742" font-size="15" font-weight="normal" text-anchor="middle" fill="#0f172a">plan-scoped, signed,</text>
+<text x="835" y="762" font-size="15" font-weight="normal" text-anchor="middle" fill="#0f172a">SELECT-only</text>
+<path d="M940,736 L968,736" fill="none" stroke="#334155" stroke-width="3" stroke-linejoin="round" marker-end="url(#ah_334155)"/>
+<path d="M972,700 L972,754 A68,13 0 0 0 1108,754 L1108,700" fill="#f1f5f9" stroke="#64748b" stroke-width="2.5"/>
+<ellipse cx="1040" cy="700" rx="68" ry="13" fill="#e2e8f0" stroke="#64748b" stroke-width="2.5"/>
+<text x="1040" y="736" font-size="20" font-weight="bold" text-anchor="middle" fill="#0f172a">SQLite</text>
+<text x="1040" y="760" font-size="16" font-weight="normal" text-anchor="middle" fill="#0f172a">read-only</text>
+<text x="1040" y="790" font-size="1" font-weight="normal" text-anchor="start" fill="#0f172a"></text>
+<path d="M785,782 L785,800" fill="none" stroke="#334155" stroke-width="3" stroke-linejoin="round" marker-end="url(#ah_334155)"/>
+<rect x="550.0" y="802" width="470" height="96" rx="12" fill="#f0fdfa" stroke="#0f766e" stroke-width="2.5"/>
+<text x="785" y="834" font-size="21" font-weight="bold" text-anchor="middle" fill="#134e4a">Python checks and computes</text>
+<text x="785" y="860" font-size="16" font-weight="normal" text-anchor="middle" fill="#0f172a">agent result must equal the trusted reference query ·</text>
+<text x="785" y="882" font-size="16" font-weight="normal" text-anchor="middle" fill="#0f172a">days of cover &amp; flags · ≤1 follow-up (negative balances)</text>
+<path d="M785,898 L785,914" fill="none" stroke="#334155" stroke-width="3" stroke-linejoin="round" marker-end="url(#ah_334155)"/>
+<rect x="510" y="916" width="245" height="112" rx="12" fill="#eff6ff" stroke="#2b6cb0" stroke-width="2.5"/>
+<text x="632" y="948" font-size="20" font-weight="bold" text-anchor="middle" fill="#1e3a8a">Report agent</text>
+<text x="632" y="974" font-size="15" font-weight="normal" text-anchor="middle" fill="#0f172a">chooses charts ·</text>
+<text x="632" y="994" font-size="15" font-weight="normal" text-anchor="middle" fill="#0f172a">writes grounded findings</text>
+<path d="M755,972 L775,972" fill="none" stroke="#334155" stroke-width="3" stroke-linejoin="round" marker-end="url(#ah_334155)"/>
+<rect x="777" y="916" width="233" height="112" rx="12" fill="#ffffff" stroke="#64748b" stroke-width="2.5"/>
+<text x="893" y="948" font-size="19" font-weight="bold" text-anchor="middle" fill="#0f172a">Saved report results</text>
+<text x="893" y="974" font-size="15" font-weight="normal" text-anchor="middle" fill="#0f172a">one bundle per</text>
+<text x="893" y="994" font-size="15" font-weight="normal" text-anchor="middle" fill="#0f172a">approved run</text>
+<path d="M1010,972 L1438,972" fill="none" stroke="#15803d" stroke-width="3.5" stroke-linejoin="round" marker-end="url(#ah_15803d)"/>
+<rect x="1130" y="300" width="260" height="284" rx="12" fill="#ffffff" stroke="#cbd5e1" stroke-width="2"/>
+<text x="1150" y="330" font-size="18" font-weight="bold" text-anchor="start" fill="#b91c1c">Kept out of every query</text>
+<text x="1150" y="360" font-size="16" font-weight="normal" text-anchor="start" fill="#0f172a">✕ customers · resellers</text>
+<text x="1150" y="386" font-size="16" font-weight="normal" text-anchor="start" fill="#0f172a">✕ territories · promotions</text>
+<text x="1150" y="412" font-size="16" font-weight="normal" text-anchor="start" fill="#0f172a">✕ currency · employees</text>
+<text x="1150" y="438" font-size="16" font-weight="normal" text-anchor="start" fill="#0f172a">✕ prices, costs, amounts</text>
+<text x="1150" y="464" font-size="16" font-weight="normal" text-anchor="start" fill="#0f172a">✕ raw warehouse tables</text>
+<text x="1150" y="510" font-size="16" font-weight="600" text-anchor="start" fill="#475569">Off-topic or misuse →</text>
+<text x="1150" y="532" font-size="16" font-weight="normal" text-anchor="start" fill="#475569">fixed message, nothing</text>
+<text x="1150" y="554" font-size="16" font-weight="normal" text-anchor="start" fill="#475569">runs, plan unchanged</text>
+<path d="M1020.0,337 L1124,337" fill="none" stroke="#b91c1c" stroke-width="2.2" stroke-linejoin="round" stroke-dasharray="6 5" marker-end="url(#ah_b91c1c)"/>
+<rect x="1130" y="604" width="260" height="178" rx="12" fill="#fff7ed" stroke="#b45309" stroke-width="2"/>
+<text x="1150" y="634" font-size="18" font-weight="bold" text-anchor="start" fill="#78350f">Every tool call checked</text>
+<text x="1150" y="660" font-size="15" font-weight="normal" text-anchor="start" fill="#0f172a">approved plan running?</text>
+<text x="1150" y="680" font-size="15" font-weight="normal" text-anchor="start" fill="#0f172a">same dates, stock date,</text>
+<text x="1150" y="700" font-size="15" font-weight="normal" text-anchor="start" fill="#0f172a">channels and products?</text>
+<text x="1150" y="720" font-size="15" font-weight="normal" text-anchor="start" fill="#0f172a">within query limits?</text>
+<text x="1150" y="740" font-size="15" font-weight="normal" text-anchor="start" fill="#0f172a">a revised plan needs a</text>
+<text x="1150" y="760" font-size="15" font-weight="normal" text-anchor="start" fill="#0f172a">fresh approval</text>
+<text x="504.0" y="584" font-size="14" font-weight="bold" text-anchor="middle" fill="#78350f" transform="rotate(-90 504 584)">Revise</text>
+<path d="M550.0,634 C514.0,634 514.0,532 550.0,532" fill="none" stroke="#b45309" stroke-width="2.5" stroke-dasharray="7 5" marker-end="url(#ah_b45309)"/>
+<rect x="1472" y="204" width="386" height="242" rx="12" fill="#f0fdf4" stroke="#15803d" stroke-width="2.5"/>
+<text x="1492" y="236" font-size="21" font-weight="bold" text-anchor="start" fill="#14532d">Localhost dashboard</text>
+<text x="1492" y="260" font-size="15" font-weight="normal" text-anchor="start" fill="#475569">October 2013 · stock on 31 Oct · 14 days</text>
+<rect x="1492" y="276" width="168" height="66" rx="10" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="1506" y="309" font-size="26" font-weight="bold" text-anchor="start" fill="#0f172a">165</text>
+<text x="1506" y="331" font-size="14" font-weight="normal" text-anchor="start" fill="#0f172a">products matched</text>
+<rect x="1670" y="276" width="168" height="66" rx="10" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="1684" y="309" font-size="26" font-weight="bold" text-anchor="start" fill="#b45309">20</text>
+<text x="1684" y="331" font-size="14" font-weight="normal" text-anchor="start" fill="#0f172a">below 14 days</text>
+<rect x="1492" y="352" width="168" height="66" rx="10" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="1506" y="385" font-size="26" font-weight="bold" text-anchor="start" fill="#c05621">3</text>
+<text x="1506" y="407" font-size="14" font-weight="normal" text-anchor="start" fill="#0f172a">zero stock</text>
+<rect x="1670" y="352" width="168" height="66" rx="10" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="1684" y="385" font-size="26" font-weight="bold" text-anchor="start" fill="#b91c1c">9</text>
+<text x="1684" y="407" font-size="14" font-weight="normal" text-anchor="start" fill="#0f172a">negative balance</text>
+<text x="1492" y="434" font-size="15" font-weight="normal" text-anchor="start" fill="#475569">charts · products to review · findings</text>
+<rect x="1472" y="456" width="386" height="92" rx="12" fill="#ffffff" stroke="#15803d" stroke-width="2"/>
+<rect x="1490" y="474" width="34" height="44" rx="4" fill="#ffffff" stroke="#15803d" stroke-width="2"/>
+<text x="1507" y="501" font-size="11" font-weight="bold" text-anchor="middle" fill="#14532d">PDF</text>
+<text x="1538" y="490" font-size="20" font-weight="bold" text-anchor="start" fill="#14532d">Download PDF</text>
+<text x="1538" y="514" font-size="15" font-weight="normal" text-anchor="start" fill="#0f172a">built on click · key figures embedded</text>
+<text x="1538" y="534" font-size="15" font-weight="normal" text-anchor="start" fill="#0f172a">for checking</text>
+<rect x="1472" y="562" width="386" height="118" rx="12" fill="#ffffff" stroke="#15803d" stroke-width="2"/>
+<rect x="1490" y="580" width="34" height="44" rx="4" fill="#ffffff" stroke="#15803d" stroke-width="2"/>
+<text x="1507" y="607" font-size="11" font-weight="bold" text-anchor="middle" fill="#14532d">ZIP</text>
+<text x="1538" y="596" font-size="20" font-weight="bold" text-anchor="start" fill="#14532d">Download data</text>
+<text x="1538" y="620" font-size="15" font-weight="normal" text-anchor="start" fill="#0f172a">all 165 products (original headers)</text>
+<text x="1538" y="640" font-size="15" font-weight="normal" text-anchor="start" fill="#0f172a">+ FILTERED review list (32)</text>
+<text x="1538" y="660" font-size="15" font-weight="normal" text-anchor="start" fill="#0f172a">+ follow-up stock movements (9)</text>
+<text x="1665" y="708" font-size="16" font-weight="600" text-anchor="middle" fill="#14532d">All three use the same saved results —</text>
+<text x="1665" y="730" font-size="16" font-weight="600" text-anchor="middle" fill="#14532d">no new query or model call on click</text>
+<rect x="1472" y="752" width="386" height="150" rx="12" fill="#ffffff" stroke="#64748b" stroke-width="2"/>
+<text x="1492" y="782" font-size="21" font-weight="bold" text-anchor="start" fill="#0f172a">Numbers checked</text>
+<text x="1492" y="808" font-size="15" font-weight="normal" text-anchor="start" fill="#0f172a">Agent SQL must equal a trusted reference</text>
+<text x="1492" y="828" font-size="15" font-weight="normal" text-anchor="start" fill="#0f172a">query. Figures match the catalog's checked</text>
+<text x="1492" y="848" font-size="15" font-weight="normal" text-anchor="start" fill="#0f172a">reference and an independent pandas build:</text>
+<text x="1492" y="874" font-size="18" font-weight="bold" text-anchor="start" fill="#14532d">165 · 20 · 3 · 9  ✓</text>
+<rect x="1472" y="918" width="386" height="110" rx="12" fill="#f5f3ff" stroke="#6d28d9" stroke-width="2" stroke-dasharray="7 5"/>
+<rect x="1762" y="930" width="80" height="22" rx="11" fill="#6d28d9" stroke="#6d28d9" stroke-width="1"/>
+<text x="1802" y="946" font-size="12" font-weight="bold" text-anchor="middle" fill="#ffffff" letter-spacing="1">OPTIONAL</text>
+<text x="1492" y="950" font-size="19" font-weight="bold" text-anchor="start" fill="#4c1d95">LangSmith trace</text>
+<text x="1492" y="976" font-size="15" font-weight="normal" text-anchor="start" fill="#0f172a">one request ID · approval before the 1st</text>
+<text x="1492" y="996" font-size="15" font-weight="normal" text-anchor="start" fill="#0f172a">data query · metadata only: no prompts,</text>
+<text x="1492" y="1016" font-size="15" font-weight="normal" text-anchor="start" fill="#0f172a">SQL or result rows</text>
+</svg>

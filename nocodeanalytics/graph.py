@@ -5,7 +5,8 @@ intake graph : screen (deterministic misuse check, before any agent or tool) -> 
                                                                          other routes: fixed reply
                Never reads report data.
 run graph    : invoked only inside guardrails.execution(approved_plan); every tool call is checked against it.
-               main_query -> decide_followup -> [followup_query] -> detail_extract -> write_report -> assemble
+               main_query (+ cover classification in code) -> decide_followup -> [followup_query]
+               -> write_report -> assemble
 """
 from __future__ import annotations
 
@@ -55,6 +56,7 @@ class IntakeState(TypedDict, total=False):
     brief: dict
     pending: list[str]
     catalog: dict
+    dataset: str
     has_plan: bool
     status: str
     reply: str
@@ -91,9 +93,10 @@ def _other_node(s: IntakeState) -> dict:
 
 
 def _catalog_node(s: IntakeState) -> dict:
-    if s.get("catalog"):
+    """The active dataset's approved catalog (cached per dataset version by the caller)."""
+    if s.get("catalog") and s["catalog"].get("dataset", {}).get("id") == s.get("dataset"):
         return {}
-    cat = mcp_client.get_reporting_catalog(phase="intake")
+    cat = mcp_client.get_reporting_catalog(s["dataset"], phase="intake")
     if not cat or cat.get("ok") is False:
         raise RunError(f"Could not load the reporting catalog: {cat.get('error') if cat else 'no response'}")
     return {"catalog": cat}
@@ -110,11 +113,11 @@ def _decide_node(s: IntakeState) -> dict:
     status, text, qs = coordinator.respond(b, s["catalog"])
     out = {"status": status, "reply": text, "pending": qs, "plan_md": ""}
     if status == "plan":
-        out["plan_md"] = plan_markdown(b, reporting.coverage_warnings(b.cohort_start, b.cohort_end))
+        out["plan_md"] = plan_markdown(b, _warnings(b), s["catalog"])
         out["reply"] = "Here's the report I'll build. Nothing has been queried yet."
     if s.get("decision", {}).get("mixed"):
         out["reply"] = (f"I've set aside the part of your message that isn't about reporting. The report task I can "
-                        f"help with: {coordinator.task_summary(b)}. Please confirm it, or restate what you need.\n\n"
+                        f"help with: {coordinator.task_summary(b, s["catalog"])}. Please confirm it, or restate what you need.\n\n"
                         + out["reply"])
     return out
 
@@ -155,6 +158,7 @@ class RunState(TypedDict, total=False):
     catalog: dict
     run_id: str
     tables: dict[str, Any]
+    totals: dict
     activity: list[str]
     diagnostics: list[dict]
     followup: dict | None
@@ -163,25 +167,32 @@ class RunState(TypedDict, total=False):
     bundle: dict
 
 
-def _run_spec(spec: str, b: ReportBrief, sources: list[str], label: str,
+def _warnings(b: ReportBrief) -> list[str]:
+    return reporting.coverage_warnings(b.dataset_id, b.period_start, b.period_end, b.as_of_date, b.channels,
+                                       b.report_type)
+
+
+def _run_spec(spec_name: str, b: ReportBrief, products: list[int], label: str,
               step: str) -> tuple[pd.DataFrame, list[str], dict, list[str]]:
     """SQL agent drafts -> MCP validates/executes -> compare with trusted reference -> one corrective retry.
     `step` (main | drilldown) is checked against the approved plan at the tool boundary."""
     phase = "run (approved)"
-    ref = mcp_client.run_readonly_query(sql_agent.QUERY_SPECS[spec]["reference"], b.cohort_start, b.cohort_end,
-                                        sources, phase=phase, purpose=f"{label}: trusted reference",
-                                        step=step, role="reference")
+    spec = sql_agent.query_spec(spec_name, reporting.effective(b.dataset_id)["channel_list"], b.dataset_id)
+    scope = dict(dataset=b.dataset_id, period_start=b.period_start, period_end=b.period_end, as_of_date=b.as_of_date,
+                 channels=b.channels, products=products)
+    ref = mcp_client.run_readonly_query(sql=spec["reference"], **scope, phase=phase,
+                                        purpose=f"{label}: trusted reference", step=step, role="reference")
     if not ref.get("ok"):
         raise RunError(f"The trusted reference query failed: {ref.get('error')}")
-    acts, diag = [], {"step": label, "spec": spec, "attempts": [], "reference_sql": ref["sql"]}
+    acts, diag = [], {"step": label, "spec": spec_name, "attempts": [], "reference_sql": ref["sql"]}
     feedback, final = None, None
     for attempt in (1, 2):
         try:
-            sql = sql_agent.draft_sql(spec, feedback)
+            sql = sql_agent.draft_sql(b.dataset_id, spec, feedback)
         except Exception as e:  # noqa: BLE001
             sql, res = "", {"ok": False, "error": f"SQL model call failed: {e}"}
         else:
-            res = mcp_client.run_readonly_query(sql, b.cohort_start, b.cohort_end, sources, phase=phase,
+            res = mcp_client.run_readonly_query(sql=sql, **scope, phase=phase,
                                                 purpose=f"{label}: SQL agent draft {attempt}", step=step, role="agent")
         problem = sql_agent.check_result(spec, res, ref)
         log.info("  %s attempt %d: %s", label, attempt, "matched reference" if problem is None else f"rejected — {problem}")
@@ -190,7 +201,7 @@ def _run_spec(spec: str, b: ReportBrief, sources: list[str], label: str,
         if problem is None:
             final = res
             acts.append(f"{label}: SQL specialist query ran through MCP (attempt {attempt}, {res['row_count']} rows) "
-                        f"and matched the trusted metric definitions.")
+                        f"and matched the trusted catalog definitions.")
             break
         feedback = problem
         if attempt == 1:
@@ -199,102 +210,102 @@ def _run_spec(spec: str, b: ReportBrief, sources: list[str], label: str,
         final = ref
         acts.append(f"{label}: the corrected draft still did not reconcile, so the trusted reference query was used.")
     diag["used"] = "agent" if final is not ref else "reference"
-    df = pd.DataFrame(final["rows"], columns=[c.lower() for c in final["columns"]])
+    # Original catalog headers are kept; derived columns use the spec's lower-case aliases.
+    df = pd.DataFrame(final["rows"], columns=spec["columns"])
     notes = []
     if final.get("truncated"):
         notes.append(f"Incomplete result: {label.lower()} was cut off at the {config.QUERY_ROW_CAP:,}-row limit, so its "
                      f"totals may be understated.")
         acts.append(f"{label}: result was truncated at {config.QUERY_ROW_CAP} rows.")
-    if df.empty:
-        raise RunError(f"{label}: no qualified leads matched {b.period_label} / "
-                       f"{', '.join(sources) or 'all sources'}. Nothing to report.")
+    if df.empty and step == "main":
+        raise RunError(f"{label}: no order lines matched {b.period_label} / {b.channel_text()}. Nothing to report.")
     return df, acts, diag, notes
 
 
 def _main_query(s: RunState) -> dict:
     b = ReportBrief(**s["brief"])
-    df, acts, diag, notes = _run_spec(b.spec_name(), b, b.sources, "Main query", step="main")
-    df = metrics.add_rates(df)
-    return {"tables": {"by_source": df}, "activity": acts, "diagnostics": [diag], "notes": notes}
+    df, acts, diag, notes = _run_spec(b.spec_name(), b, [], "Main query", step="main")
+    if b.report_type == "stock_review":
+        df = metrics.classify(df, b.period_days(), b.cover_threshold_days)
+        totals = metrics.stock_totals(df, b.cover_threshold_days)
+        acts.append(f"Classified {len(df)} products in code: {totals['below_threshold']} below "
+                    f"{b.cover_threshold_days} days of cover, {totals['zero_stock']} zero, "
+                    f"{totals['negative_balance']} negative, {totals['no_stock_record']} without a stock record.")
+        if totals["lines_missing_quantity"]:
+            notes.append(f"{totals['lines_missing_quantity']} order lines had no recorded quantity and were not "
+                         f"counted in units ordered.")
+        return {"tables": {"stock_review": df}, "totals": totals, "activity": acts, "diagnostics": [diag],
+                "notes": notes}
+    if b.report_type == "gross_margin":
+        df = df.sort_values(["gross_margin_pct", "ProductKey"], ascending=[False, True]).reset_index(drop=True)
+        totals = metrics.margin_totals(df, reporting.margin_currency(b.dataset_id))
+        acts.append(f"Ranked {len(df)} products by gross margin % ({totals['currency']} sales only).")
+        return {"tables": {"gross_margin": df}, "totals": totals, "activity": acts, "diagnostics": [diag],
+                "notes": notes}
+    return {"tables": {"sales_by_product": df}, "totals": metrics.sales_totals(df), "activity": acts,
+            "diagnostics": [diag], "notes": notes}
 
 
 def _decide_followup(s: RunState) -> dict:
     b = ReportBrief(**s["brief"])
     if not b.drilldown_planned():
         return {"followup": None}
-    f = metrics.decide_followup(s["tables"]["by_source"])
+    f = metrics.decide_followup(s["tables"]["stock_review"])
     if f.get("triggered"):
-        try:  # the approved rule was met by the returned data: allow exactly this one drill-down
-            guardrails.register_followup(f["candidate"])
+        try:  # the approved rule was met by the returned data: allow exactly this one follow-up
+            guardrails.register_followup(f["products"])
         except guardrails.ToolCallRejected as e:
             guardrails.record("run", "followup_blocked", e.category, blocked=True, tool_action_blocked=True)
             f = {**f, "triggered": False, "reason": f["reason"].split(", so ")[0] +
-                 f". The drill-down was not run because it is outside the approved plan ({e.category})."}
+                 f". The follow-up was not run because it is outside the approved plan ({e.category})."}
     return {"followup": f, "activity": s["activity"] + [f"Follow-up check: {f['reason']}"]}
 
 
 def _route_followup(s: RunState) -> str:
-    return "followup_query" if s.get("followup") and s["followup"].get("triggered") else "detail_extract"
+    return "followup_query" if s.get("followup") and s["followup"].get("triggered") else "write_report"
 
 
 def _followup_query(s: RunState) -> dict:
     b = ReportBrief(**s["brief"])
-    cand = s["followup"]["candidate"]
-    df, acts, diag, notes = _run_spec("segment_activation", b, [cand], f"Drill-down ({cand})", step="drilldown")
-    df = metrics.add_rates(df)
-    return {"tables": {**s["tables"], "segment_drilldown": df}, "activity": s["activity"] + acts,
+    keys = s["followup"]["products"]
+    df, acts, diag, notes = _run_spec("stock_movements", b, keys, f"Follow-up ({len(keys)} negative-balance products)",
+                                      step="drilldown")
+    return {"tables": {**s["tables"], "followup_movements": df}, "activity": s["activity"] + acts,
             "diagnostics": s["diagnostics"] + [diag], "notes": s.get("notes", []) + notes}
 
 
-def _detail_extract(s: RunState) -> dict:
-    b = ReportBrief(**s["brief"])
-    if b.detail_extract not in ("activated_sellers", "all_signed_sellers"):
-        return {}
-    sql = reporting.detail_sql(b.detail_extract == "activated_sellers")
-    res = mcp_client.run_readonly_query(sql, b.cohort_start, b.cohort_end, b.sources, phase="run (approved)",
-                                        purpose="vetted seller detail extract", step="detail", role="vetted")
-    if not res.get("ok"):
-        raise RunError(f"Seller detail extract failed: {res.get('error')}")
-    df = pd.DataFrame(res["rows"], columns=res["columns"])
-    what = "activated sellers only" if b.detail_extract == "activated_sellers" else "all signed sellers"
-    note = f"Seller detail extract ({what}): {len(df)} rows via a vetted query."
-    notes = s.get("notes", [])
-    if res.get("truncated"):
-        note += f" Truncated at {config.QUERY_ROW_CAP} rows."
-        notes = notes + [f"Incomplete result: the seller detail extract stops at the {config.QUERY_ROW_CAP:,}-row "
-                         f"limit, so it does not list every seller in scope."]
-    return {"tables": {**s["tables"], "detail": df}, "activity": s["activity"] + [note], "notes": notes,
-            "diagnostics": s["diagnostics"] + [{"step": "Detail extract", "reference_sql": res["sql"], "used": "vetted"}]}
-
-
-def _ctx(b: ReportBrief, followup: dict | None) -> dict:
-    return {"period": b.period_label, "sources": ", ".join(b.sources) or "all lead sources",
-            "highlight": followup.get("candidate") if followup and followup.get("triggered") else None,
-            "warnings": reporting.coverage_warnings(b.cohort_start, b.cohort_end)}
+def _ctx(b: ReportBrief) -> dict:
+    approved = reporting.effective(b.dataset_id)["channel_list"]
+    return {"period": b.period_label, "period_start": b.period_start, "period_days": b.period_days(),
+            "as_of": b.as_of_date, "threshold": b.cover_threshold_days, "channels": b.channel_text(approved),
+            "channel_list": b.channels or approved, "dataset_label": reporting.effective(b.dataset_id)["label"],
+            **({"currency": reporting.margin_currency(b.dataset_id)["currency"]} if b.report_type == "gross_margin"
+               else {}),
+            "warnings": _warnings(b)}
 
 
 def _write_report(s: RunState) -> dict:
     b = ReportBrief(**s["brief"])
-    chart_tables = {k: v for k, v in s["tables"].items() if k != "detail"}
-    n = report_agent.write_report(chart_tables, metrics.totals(s["tables"]["by_source"]), s.get("followup"),
-                                  _ctx(b, s.get("followup")))
+    n = report_agent.write_report(s["tables"], s["totals"], s.get("followup"), _ctx(b))
     who = "report writer" if n.get("source") != "fallback" else "deterministic fallback (model output unusable)"
     return {"narrative": n, "activity": s["activity"] + [f"Findings drafted by the {who}."]}
 
 
 def _assemble(s: RunState) -> dict:
     b = ReportBrief(**s["brief"])
-    end_incl = (dt.date.fromisoformat(b.cohort_end) - dt.timedelta(days=1)).isoformat()
     bundle = {
         "run_id": s["run_id"], "created_at": dt.datetime.now().strftime("%Y-%m-%d %H:%M"),
         "brief": s["brief"], "brief_fingerprint": b.fingerprint(),
-        "period_label": b.period_label, "cohort_start": b.cohort_start, "cohort_end_incl": end_incl,
-        "tables": s["tables"], "totals": metrics.totals(s["tables"]["by_source"]),
-        "followup": s.get("followup"), "narrative": s["narrative"], "chart_ctx": _ctx(b, s.get("followup")),
-        "coverage_warnings": reporting.coverage_warnings(b.cohort_start, b.cohort_end),
+        "period_label": b.period_label, "period_start": b.period_start, "period_end_incl": b.period_last_day(),
+        "tables": s["tables"], "totals": s["totals"],
+        "followup": s.get("followup"), "narrative": s["narrative"], "chart_ctx": _ctx(b),
+        "coverage_warnings": _warnings(b), "dataset": s["catalog"].get("dataset"),
+        "catalog": s["catalog"].get("catalog"), "metric_explanations": s["catalog"].get("metric_explanations", {}),
         "catalog_notes": s["catalog"]["notes"], "activity": s["activity"], "diagnostics": s["diagnostics"],
-        "result_notes": s.get("notes", []), "complete": not s.get("notes"),
+        "result_notes": [n for n in s.get("notes", []) if n.startswith("Incomplete")],
+        "data_notes": [n for n in s.get("notes", []) if not n.startswith("Incomplete")],
     }
+    bundle["complete"] = not bundle["result_notes"]
     return {"bundle": bundle}
 
 
@@ -302,13 +313,14 @@ def build_run():
     g = StateGraph(RunState)
     summaries = {
         "main_query": lambda o, s: {"rows": _rows(o.get("tables")), "used": o["diagnostics"][-1]["used"],
-                                    "sql_attempts": len(o["diagnostics"][-1]["attempts"])},
+                                    "sql_attempts": len(o["diagnostics"][-1]["attempts"]),
+                                    "totals": {k: v for k, v in o["totals"].items() if isinstance(v, int)}},
         "decide_followup": lambda o, s: {"planned": o.get("followup") is not None,
-                                         **{k: v for k, v in (o.get("followup") or {}).items()}},
-        "followup_query": lambda o, s: {"rows": _rows({"segment_drilldown": o["tables"]["segment_drilldown"]}),
+                                         **{k: v for k, v in (o.get("followup") or {}).items() if k != "products"},
+                                         "product_count": len((o.get("followup") or {}).get("products", []))},
+        "followup_query": lambda o, s: {"rows": _rows({"followup_movements": o["tables"]["followup_movements"]}),
                                         "used": o["diagnostics"][-1]["used"],
                                         "sql_attempts": len(o["diagnostics"][-1]["attempts"])},
-        "detail_extract": lambda o, s: {"requested": bool(o), **({"rows": len(o["tables"]["detail"])} if o else {})},
         "write_report": lambda o, s: {"writer": o["narrative"].get("source"),
                                       "findings": len(o["narrative"]["findings"]),
                                       "dropped_ungrounded": o["narrative"].get("dropped_ungrounded_findings", 0),
@@ -319,14 +331,12 @@ def build_run():
         "assemble": lambda o, s: {"tables": _rows(o["bundle"]["tables"]), "complete": o["bundle"]["complete"]},
     }
     for name, fn in [("main_query", _main_query), ("decide_followup", _decide_followup),
-                     ("followup_query", _followup_query), ("detail_extract", _detail_extract),
-                     ("write_report", _write_report), ("assemble", _assemble)]:
+                     ("followup_query", _followup_query), ("write_report", _write_report), ("assemble", _assemble)]:
         g.add_node(name, _logged(name, fn, summaries[name]))
     g.add_edge(START, "main_query")
     g.add_edge("main_query", "decide_followup")
-    g.add_conditional_edges("decide_followup", _route_followup, ["followup_query", "detail_extract"])
-    g.add_edge("followup_query", "detail_extract")
-    g.add_edge("detail_extract", "write_report")
+    g.add_conditional_edges("decide_followup", _route_followup, ["followup_query", "write_report"])
+    g.add_edge("followup_query", "write_report")
     g.add_edge("write_report", "assemble")
     g.add_edge("assemble", END)
     return g.compile()
@@ -336,7 +346,7 @@ INTAKE = build_intake()
 RUN = build_run()
 
 
-def run_intake(message: str, brief: dict, pending: list[str], catalog: dict | None,
+def run_intake(message: str, brief: dict, pending: list[str], catalog: dict | None, dataset: str,
                request_id: str | None = None, turn: int = 1, has_plan: bool = False) -> dict:
     """One chat turn: misuse screen, intent routing, then clarification, plan or a fixed reply. Never reads data.
 
@@ -350,7 +360,7 @@ def run_intake(message: str, brief: dict, pending: list[str], catalog: dict | No
             inputs={"turn": turn, "message_chars": len(message), "open_questions_before": len(pending),
                     "brief_before": tracing.brief_summary(brief), **tracing.content(message=message)}) as sp:
         out = INTAKE.invoke({"message": message, "brief": brief, "pending": pending, "catalog": catalog or {},
-                             "has_plan": has_plan})
+                             "dataset": dataset, "has_plan": has_plan})
         out["request_id"] = request_id
         out.setdefault("pending", pending)
         if out.get("interpretation", {}).get("_new_request"):
@@ -388,13 +398,13 @@ def _approval_evidence(request_id: str, approved_at: dt.datetime, first_approved
     return ev
 
 
-def run_report(plan: guardrails.ApprovedPlan, catalog: dict, approval_number: int = 1) -> dict:
+def run_report(plan: guardrails.ApprovedPlan, catalog: dict, active_dataset: str, approval_number: int = 1) -> dict:
     """Execute one approved plan version. The run reads only plan.brief (a frozen copy), and every tool call is checked
     against the plan. Records elapsed time and model/tool call counts locally."""
     brief, request_id, plan_fingerprint = plan.brief, plan.request_id, plan.fingerprint
     t0 = time.monotonic()
-    log.info("=== APPROVED run (request %s, approval #%d): %s, sources=%s", request_id, approval_number,
-             brief.get("period_label"), brief.get("sources") or "all")
+    log.info("=== APPROVED run (request %s, approval #%d): %s %s, channels=%s", request_id, approval_number,
+             brief.get("report_type"), brief.get("period_label"), brief.get("channels") or "all approved")
     m0, q0 = llm.STATS["model_calls"], len(mcp_client.CALL_LOG)
     run_id = dt.datetime.now().strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:4]
     status, err, bundle = "ok", None, None
@@ -410,9 +420,10 @@ def run_report(plan: guardrails.ApprovedPlan, catalog: dict, approval_number: in
             approved_at = tracing.mark_approved(request_id)   # timing evidence only; it grants nothing
             first_approved_at = tracing.first_approval_time(request_id)
             ap.outputs = {"approved_at": approved_at.isoformat(), "approved_by": "user clicked Run report",
-                          "scope": "dataset, dates, sources, metrics, exports and drill-down rule of this version"}
+                          "scope": "dataset and catalog version, dates, channels, flags, exports and follow-up "
+                                   "rule of this version"}
         try:
-            with guardrails.execution(plan):
+            with guardrails.execution(plan, active_dataset):
                 out = RUN.invoke({"brief": brief, "catalog": catalog, "run_id": run_id, "tables": {}, "activity": [],
                                   "diagnostics": [], "notes": []})
             bundle = out["bundle"]
@@ -435,7 +446,9 @@ def run_report(plan: guardrails.ApprovedPlan, catalog: dict, approval_number: in
              "model_calls": llm.STATS["model_calls"] - m0, "tool_calls": len(mcp_client.CALL_LOG) - q0,
              "plan_id": plan.plan_id, "approved_at": evidence["approved_at"], "tool_calls_blocked": blocked_calls,
              "first_query_seconds_after_approval": evidence.get("first_query_seconds_after_approval"),
-             "period": brief.get("period_label"), "sources": brief.get("sources"),
+             "report_type": brief.get("report_type"), "period": brief.get("period_label"),
+             "as_of_date": brief.get("as_of_date"), "channels": brief.get("channels"),
+             "dataset": brief.get("dataset_id"), "catalog_version": brief.get("catalog_version"),
              "models": {"coordinator": config.COORDINATOR_MODEL, "sql": config.SQL_MODEL, "report": config.REPORT_MODEL}}
     config.RUN_LOG.parent.mkdir(parents=True, exist_ok=True)
     with open(config.RUN_LOG, "a") as fh:
