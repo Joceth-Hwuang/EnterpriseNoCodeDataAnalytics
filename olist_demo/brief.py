@@ -163,6 +163,11 @@ def parse_sources(text: str, valid: list[str]) -> list[str] | None:
     for src, aliases in SOURCE_ALIASES.items():
         if src in valid and any(re.search(rf"\b{re.escape(a)}\b", t) for a in aliases):
             hits.append(src)
+    # Any other source value in the loaded data matches by name ("trade_show" or "trade show").
+    for src in valid:
+        if src not in hits and src not in SOURCE_ALIASES and any(
+                re.search(rf"\b{re.escape(n)}\b", t) for n in {src.lower(), src.lower().replace("_", " ")}):
+            hits.append(src)
     if hits and found_filter:
         return hits
     if re.search(r"\b(all|every)\s+(channels?|sources?)\b", t):
@@ -172,14 +177,31 @@ def parse_sources(text: str, valid: list[str]) -> list[str] | None:
 
 # ---------- clarification ----------
 
+def complete_quarter_years(q: int, cov: dict) -> list[int]:
+    """Years whose whole quarter q lies inside the loaded lead data."""
+    lo = dt.date.fromisoformat(cov["lead_first_contact_min"])
+    hi = dt.date.fromisoformat(cov["lead_first_contact_max"])
+    out = []
+    for y in range(lo.year, hi.year + 1):
+        s, e, _ = _quarter_range(y, q)
+        if dt.date.fromisoformat(s) >= lo and dt.date.fromisoformat(e) - dt.timedelta(days=1) <= hi:
+            out.append(y)
+    return out
+
+
 def open_questions(brief: ReportBrief, cov: dict) -> list[str]:
     qs = []
     span = f"{cov['lead_first_contact_min']} to {cov['lead_first_contact_max']}"
     if not brief.cohort_start:
         if brief.pending_quarter:
             q = brief.pending_quarter
-            qs.append(f"Which year do you mean for Q{q}? Lead first contacts in this dataset run from {span}"
-                      + (", so Q1 2018 (1 Jan – 31 Mar 2018) is the only complete Q1." if q == 1 else "."))
+            full = complete_quarter_years(q, cov)
+            hint = ""
+            if len(full) == 1:
+                hint = f", so Q{q} {full[0]} is the only complete Q{q}"
+            elif full:
+                hint = f"; complete Q{q}s: {', '.join(map(str, full))}"
+            qs.append(f"Which year do you mean for Q{q}? Lead first contacts in this dataset run from {span}{hint}.")
         elif brief.pending_month:
             qs.append(f"Which year do you mean for {calendar.month_name[brief.pending_month]}? Data cover {span}.")
         elif brief.relative_period:

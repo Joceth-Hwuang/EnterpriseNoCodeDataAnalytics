@@ -1,9 +1,40 @@
 # Olist seller-funnel reporting assistant (local demo)
 
-A business user asks for an Olist seller-funnel report in plain English. The app clarifies anything it would
-otherwise have to guess, shows a plain-English plan, and waits for **Run report**. Only then does it run SQL
-through MCP over local Olist data. It shows a browser report and offers two downloads: a PDF and the data.
-Both downloads come from the same saved run, so clicking them starts no new model call or query.
+## What this project is
+
+A capstone demo of **governed, no-code data analytics**. A business user who doesn't write SQL asks for a
+report in plain English and gets back trustworthy numbers, charts and downloads. Throughout, the business
+rules stay fixed in code and a person stays in control of what runs.
+
+It uses public data from [Olist](https://www.kaggle.com/datasets/olistbr/marketing-funnel-olist), a
+Brazilian e-commerce marketplace. Olist recruits sellers through a marketing funnel:
+
+```
+qualified lead  →  signs up as a seller (deal won)  →  makes a first sale (activation)
+```
+
+The questions this app answers are the ones a marketing or sales-ops team asks about that funnel: which
+acquisition channels bring leads that sign up, which signed sellers actually start selling, and where to
+follow up.
+
+How it behaves:
+
+1. **Asks before guessing.** An AI coordinator turns a vague request ("who did well in Q1?") into a precise
+   brief and asks about anything ambiguous, such as the year, what "did well" means, or what goes in the
+   download.
+2. **Shows a plan and waits.** The user sees the report in plain English: dates, metrics and their
+   denominators, filters and downloads. Nothing touches the data until they click **Run report**.
+3. **Runs guarded SQL.** An AI SQL agent writes the query. A FastMCP tool validates it and runs it
+   read-only against SQLite, through a trusted layer that fixes the metric definitions. Every result is
+   checked against a reference query.
+4. **Reports from one saved result.** An AI report writer picks charts and writes findings; Python computes
+   every number and renders everything. The browser report, the PDF and the CSV/ZIP download all come from
+   the same saved run, so clicking a download starts no new query or model call.
+
+Everything runs on your machine: Streamlit, LangGraph, Ollama (local models), FastMCP and SQLite. No cloud
+services or API keys.
+
+![Workflow: from business question to approved report](docs/olist-workflow.svg)
 
 ## Quick start
 
@@ -41,6 +72,7 @@ kaggle datasets download -d olistbr/marketing-funnel-olist -p data --unzip
 kaggle datasets download -d olistbr/brazilian-ecommerce -p data --unzip
 ```
 
+To load something other than the Olist data, see [Using your own data](#using-your-own-data).
 Paths are configurable with `OLIST_DATA_DIR`, `OLIST_LEADS_CSV`, `OLIST_DEALS_CSV`, `OLIST_ITEMS_CSV`,
 `OLIST_ORDERS_CSV` and `OLIST_DB_PATH`.
 
@@ -65,8 +97,7 @@ follow-up rule `DRILL_MIN_SIGNED_SELLERS` (20) and `DRILL_MIN_GAP_PTS` (5). All 
 
 The full end-to-end flowchart, plus a zoomed-in view of one guarded query, is in
 [docs/flowchart.md](docs/flowchart.md). A slide-ready version (1920×1080) is
-[docs/olist-workflow.svg](docs/olist-workflow.svg); regenerate it with `python docs/make_workflow_svg.py`.
-In summary:
+[docs/olist-workflow.svg](docs/olist-workflow.svg). In summary:
 
 ```mermaid
 flowchart LR
@@ -121,7 +152,7 @@ flowchart LR
 | `tests/test_reporting.py` | Fast unit tests: reference numbers, boundary cases, guardrails |
 | `tests/rehearse_demo.py` | End-to-end demo rehearsal through the real app (live models) |
 | `docs/flowchart.md` | End-to-end flowchart (Mermaid) |
-| `docs/olist-workflow.svg`, `make_workflow_svg.py` | Presentation workflow diagram and its generator |
+| `docs/olist-workflow.svg` | Presentation workflow diagram |
 
 ### Metric definitions
 
@@ -133,7 +164,7 @@ flowchart LR
 | Activated seller | The seller's earliest order that was placed at or after signing, within 30 days (by purchase time), and ultimately delivered. Duplicate items in one order are collapsed. |
 | Activation rate | Activated ÷ all signed sellers. Signed sellers with no observed order stay in the denominator. |
 
-### Data profile (as built)
+### Data profile (Kaggle Olist data, as built)
 
 - 8,000 leads (first contact 2017-06-14 → 2018-05-31). 842 deals, all matched to a lead. No seller ID repeats
   across deals.
@@ -142,7 +173,67 @@ flowchart LR
 - Dense order coverage ends 2018-08-31. Later cohorts get a coverage warning.
 - One deal is dated before its lead's first contact; the day 0–60 window excludes it.
 
-## Reference numbers (rehearsal baseline)
+## Using your own data
+
+The app is built for one funnel shape: **leads → won deals → orders**. Any data with that shape can be
+loaded: a newer Olist export, another marketplace, or your own CRM and order system. Every number, chart
+and channel list in the app comes from whatever you load.
+
+### 1. Export four CSVs with these columns
+
+Column names must match exactly; extra columns are ignored.
+
+| File (default name) | Required columns | Notes |
+| --- | --- | --- |
+| Leads (`olist_marketing_qualified_leads_dataset.csv`) | `mql_id`, `first_contact_date`, `origin` | One row per lead. `origin` is the channel; blanks become `unknown`. |
+| Deals (`olist_closed_deals_dataset.csv`) | `mql_id`, `seller_id`, `won_date`, `business_segment` | One row per won lead; `mql_id` links to leads. |
+| Order items (`olist_order_items_dataset.csv`) | `order_id`, `order_item_id`, `seller_id` | Links orders to sellers; duplicate items are collapsed. |
+| Orders (`olist_orders_dataset.csv`) | `order_id`, `order_status`, `order_purchase_timestamp` | Only `order_status = delivered` counts as a first sale. |
+
+- **Dates:** `YYYY-MM-DD` or `YYYY-MM-DD HH:MM:SS`.
+- **Channel names:** any value works, e.g. `trade_show`. Users can then say "just trade show" in chat.
+
+If your columns are named differently, rename them on export or with a few lines of pandas:
+
+```python
+import pandas as pd
+leads = pd.read_csv("crm_leads.csv").rename(columns={
+    "lead_id": "mql_id", "created_at": "first_contact_date", "channel": "origin"})
+leads[["mql_id", "first_contact_date", "origin"]].to_csv("my_data/leads.csv", index=False)
+```
+
+### 2. Ingest it locally
+
+Point the app at your files and build a separate database, so the Olist one stays intact:
+
+```bash
+export OLIST_DATA_DIR=/path/to/my_data          # folder with your CSVs
+export OLIST_LEADS_CSV=leads.csv                # file names, if not the Olist defaults
+export OLIST_DEALS_CSV=deals.csv
+export OLIST_ITEMS_CSV=order_items.csv
+export OLIST_ORDERS_CSV=orders.csv
+export OLIST_DB_PATH=build/my_reporting.db      # separate DB for your data
+
+python -m olist_demo.ingest                     # builds the DB and prints a coverage profile
+streamlit run app.py                            # run with the same variables set
+```
+
+The ingest step prints a profile: date ranges, deal-to-lead matching, sellers with orders, and missing
+channels. Check it before trusting a report. To switch back to Olist, unset the variables and restart the
+app. Re-run `python -m olist_demo.ingest` whenever the CSVs change; it rebuilds the database from scratch.
+
+### What carries over and what doesn't
+
+- **Works as-is:** the metric definitions, the 60-day signup and 30-day activation windows (set in
+  `olist_demo/config.py`), channel filters, the segment drill-down, coverage warnings, the downloads, and
+  `tests/test_reporting.py`'s comparison against an independent pandas implementation.
+- **Olist-specific:** the reference numbers below, the hard-coded Q1 2018 baseline test, and the demo
+  script's example questions.
+- **Needs code changes:** a different business question, such as customer churn or delivery times. That
+  means new metric SQL in `olist_demo/reporting.py`, new query specs in `sql_agent.py`, and an updated
+  coordinator prompt in `coordinator.py`.
+
+## Reference numbers (rehearsal baseline, Kaggle Olist data)
 
 Q1 2018 (first contact 2018-01-01 to 2018-03-31), by lead source:
 
