@@ -55,6 +55,11 @@ The flagship question is the one an inventory or merchandising team asks at mont
 Requirements: Python 3.12+ (tested on 3.14) and [Ollama](https://ollama.com) running locally. The AdventureWorksDW
 data is included in the repository.
 
+Developed and tested on **Windows 11 with WSL 2 (Ubuntu 26.04 LTS)**, Python 3.14 and Ollama 0.24, on CPU. On
+Windows, run the commands below in an Ubuntu terminal under WSL
+([install WSL](https://learn.microsoft.com/en-us/windows/wsl/install): `wsl --install` installs Ubuntu by default);
+they also work as-is on Linux and macOS.
+
 ```bash
 # 1. Python environment
 python -m venv .venv && source .venv/bin/activate
